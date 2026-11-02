@@ -29,7 +29,7 @@ validation:
   # Reference data for 02_forcefield_check: WSe2 bilayer, Table III of
   # J. He, K. Hummer, C. Franchini, "Stacking effects on the electronic and optical properties
   # of bilayer transition metal dichalcogenides MoS2, MoSe2, WS2 and WSe2",
-  # Phys. Rev. B 89, 075409 (2014). TODO: verify the journal reference.
+  # Phys. Rev. B 89, 075409 (2014), doi:10.1103/PhysRevB.89.075409.
   # d0 = metal-to-metal interlayer distance (Å), dE0 = energy relative to AA' (meV per MX2
   # formula unit), Eb = binding energy (meV per formula unit).
   reference_method: rpa          # the method compared against in the printed table

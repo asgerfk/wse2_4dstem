@@ -2,11 +2,12 @@
 
 Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc special course, DTU.
 
-> **Status: implemented and tested, except the LAMMPS path.** Structure building, 4D-STEM,
-> the tilt series and the ground-truth fields all run (`pytest` covers them). Relaxation
-> (2b) and the force-field check are written but have never been executed: they need a
-> LAMMPS build and the force-field parameter files, which are not in the repository yet.
-> `CLAUDE.md` has the conventions and the physics notes.
+> **Status:** structure building, 4D-STEM, the tilt series and the ground-truth fields all run
+> (`pytest` covers them). The force-field check (02) has run on the DTU HPC with the default
+> force field (`swmod_ilp_wse2`: sw/mod + ilp/tmd) and is compared against RPA/DFT reference
+> data. The relaxation (2b) is written and its LAMMPS test exists, but it has not been run on
+> a real twisted cell yet. GPU jobs are configured but untested. `CLAUDE.md` has the
+> conventions and the physics notes.
 
 ## Tasks
 
@@ -15,7 +16,7 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 | 1a | `scripts/01a_convergence.py` | Converge multislice parameters (sampling, slicing, frozen phonons) for WSe₂ → `configs/production/` |
 | 1b | `scripts/01b_fourdstem_basic.py` | 4D-STEM of single-orientation WSe₂ (monolayer, 2H stacks), small and large α |
 | 2a | `scripts/02a_build_twisted.py` | Twisted stack: N_bottom + N_top layers, twist θ, `parallel`/`antiparallel` interface |
-| 2  | `scripts/02_forcefield_check.py` | Force-field validation: lattice constant, interlayer distance per stacking vs DFT |
+| 2  | `scripts/02_forcefield_check.py` | Force-field validation: lattice constant; interlayer distance, stacking energy and binding energy per stacking vs RPA (spread over DFT-D2, vdW-DF, PBEsol; He et al., PRB 89, 075409) |
 | 2b | `scripts/02b_relax.py` | Relax a twisted stack with LAMMPS (HPC) |
 | 2c | `scripts/02c_groundtruth.py` | Ground-truth maps: interlayer spacing, local twist, dilation, stacking |
 | 3a | `scripts/03a_tilt_series.py` | Tilt-series diffraction + kinematic layer-count fit (port of the BSc hBN pipeline) |
@@ -41,7 +42,7 @@ python scripts/<driver>.py <config.yaml> [--set key.sub=value ...] [--site NAME]
 | `docs/data_contracts.md` | File formats passed between steps (structure, simulation output, ground truth) |
 | `tests/` | pytest suite |
 | `notebooks/` | Exploration only — anything reusable moves into `src/` |
-| `Articles/`, `Scans/`, `data/` | Papers, experimental data and outputs — **not tracked** by git |
+| `Articles/`, `Scans/`, `data/`, `figures/`, `results/` | Papers, experimental data and outputs — **not tracked** by git (only `Scans/index.xlsx` is) |
 
 ## Install
 
@@ -52,8 +53,10 @@ pip install -e ".[dev]"
 ```
 
 The install must be editable (`-e`): the package finds `configs/` relative to the repository.
-LAMMPS (step 2b) is not a pip dependency — on the HPC use the cluster module (TODO: confirm
-name and packages) or the conda-forge build.
+LAMMPS (steps 2 and 2b) is not a pip dependency. It needs the MANYBODY, INTERLAYER and
+MOLECULE packages (`sw/mod`, `ilp/tmd`, `atom_style full`). None of the DTU HPC modules has
+INTERLAYER, so the HPC uses a private build — see [Building LAMMPS](#building-lammps). The
+driver checks `lmp -h` before the first job and names any missing package.
 
 ## Configs
 
@@ -83,6 +86,7 @@ Measured on the laptop (2-core i7-7600U, 16 GB, no CUDA) unless marked as an est
 | 1b 4D-STEM, small α (PRISM), sampling 0.1 Å | 2.1 GB S-matrix, ~6 min | laptop |
 | 1b 4D-STEM, small α (PRISM), sampling 0.05 Å | **8.5 GB S-matrix** | workstation / HPC |
 | 3b rotated-flake check | big cell, many slices | workstation / HPC |
+| 2 force-field check | many LAMMPS single points | HPC (8 cores) |
 | 2b LAMMPS relaxation | needs LAMMPS | HPC |
 | 4D-STEM of a twisted moiré cell | ~19 × 33 nm cell per probe position | HPC (GPU node) |
 | Parameter sweeps (many configs) | one job each | HPC |
@@ -92,23 +96,72 @@ relaxation and moiré-cell 4D-STEM fits in 16 GB and finishes inside half an hou
 
 ### Setting up the HPC
 
+The code is synced with git (private repo `asgerfk/wse2_4dstem`): commit and push locally,
+`git pull` on the cluster. The install is editable, so a pull is enough; only dependency
+changes in `pyproject.toml` need `pip install -e ".[dev]"` again. `data/`, `logs/`,
+`results/` and `myenv/` are ignored.
+
+First-time setup on a node (a login node works; the checkout is in `~/projects/wse2_4dstem`):
+
 ```bash
+module purge
+unset PYTHONHOME PYTHONPATH       # a stale PYTHONHOME makes `python -m venv` fail with "No module named 'encodings'"
 module load python3/3.11.9
-python -m venv $HOME/wse2_venv_311
-source $HOME/wse2_venv_311/bin/activate
-pip install -e .
+cd ~/projects/wse2_4dstem
+python3 -m venv myenv && source myenv/bin/activate
+pip install -e ".[dev]"
 ```
 
-Then fill in `configs/sites/dtu_hpc.yaml`: `data_root` (a scratch directory, not `$HOME`),
-`lammps_cmd`, and `queue_gpu` if you want GPU jobs. Never run the heavy drivers on a login
-node — render a job script and submit it:
+Pulling asks for a GitHub username and a fine-grained personal access token with read-only
+*Contents* access to this repo. `git config --global credential.helper 'cache --timeout=86400'`
+avoids retyping it.
+
+`configs/sites/dtu_hpc.yaml` holds the cluster settings (checked 2026-11-02):
+
+- `data_root` is an **absolute** path (`$HOME` and `~` are not expanded). It is in the home
+  directory because `/work3` has no folder for the s-number account; home is ~30 GB, so move
+  it to a work area once one is available.
+- LAMMPS is a private build, `~/opt/lammps/bin/lmp`. LAMMPS jobs also load
+  `gcc/12.3.0-binutils-2.40` and `mpi/4.1.5-gcc-12.3.0-binutils-2.40` (`lammps_modules_extra`).
+- `queue_cpu: hpc`. `queue_gpu: gpuh100` with `cuda_module: cuda/12.4`; other GPU queues
+  are `gpua100`, `gpul40s`, `gpua40`, `gpua10`, `gpuv100` (see `bqueues`).
+
+Never run the heavy drivers on a login node — render a job script and submit it:
 
 ```bash
-python scripts/submit.py scripts/03a_tilt_series.py tilt/wse2_80kV.yaml --cores 8 --submit
+python scripts/submit.py scripts/02_forcefield_check.py forcefield_check/default.yaml \
+    --site dtu_hpc --template cpu_mpi_lammps --cores 8 --submit
+python scripts/submit.py scripts/03a_tilt_series.py tilt/wse2_80kV.yaml --site dtu_hpc --cores 8 --submit
 ```
 
-`--site` (or `WSE2_4DSTEM_SITE`) picks the site; `submit.py` passes it into the job for you.
-GPU nodes additionally need CuPy in the venv — without it the run warns and uses the CPU.
+Drop `--submit` to print the job script instead. Logs are written to `logs/`.
+
+**GPU jobs (untested).** They need `pip install cupy-cuda12x` in the venv and the
+`gpu_abtem` template (`--template gpu_abtem --gpus 1`). The site's `device` is `cpu`, so a
+GPU job still runs abTEM on the CPU until a GPU site (`device: gpu`) is added; CuPy has not
+been checked on a GPU node yet.
+
+### Building LAMMPS
+
+None of the cluster's LAMMPS modules has the INTERLAYER package (checked 2026-10-19), so
+`ilp/tmd` needs a private build. The build lives in `~/src/lammps/build` and installs to
+`~/opt/lammps`. It needs three packages: MANYBODY (`sw/mod`), INTERLAYER (`ilp/tmd`) and
+MOLECULE (`atom_style full`, which `ilp/tmd` needs for the molecule ID = layer). The first
+build was missing MOLECULE and the force-field check failed with *Unrecognized atom style
+'full'*; it was fixed by re-running CMake in the same build directory. On a compute node
+(`bsub -Is -q hpcint ...`), not the login node:
+
+```bash
+module purge
+module load gcc/12.3.0-binutils-2.40 mpi/4.1.5-gcc-12.3.0-binutils-2.40
+cd ~/src/lammps/build
+cmake . -D PKG_MOLECULE=on        # and PKG_MANYBODY=on PKG_INTERLAYER=on if building from scratch
+make -j8 && make install
+~/opt/lammps/bin/lmp -h | sed -n '/Installed packages/,/^List/p'   # check the package list
+```
+
+The force-field parameter files `TMD.ILP` and `tmd.sw.mod` come from LAMMPS's `potentials/`
+directory and are in `configs/forcefields/params/` (see the README there).
 
 ## Tests
 
@@ -116,8 +169,10 @@ GPU nodes additionally need CuPy in the venv — without it the run warns and us
 pytest -m "not lammps and not gpu"
 ```
 
-81 tests, ~16 s on the laptop. Drop `-m ...` once LAMMPS is available. The suite checks the
-physics, not just the plumbing: 2H stacking geometry, commensurate angles and atom counts,
+93 tests, ~20 s on the laptop (one LAMMPS-marked test is deselected). Drop `-m ...` where
+LAMMPS is available (the HPC site). The suite checks the physics, not just the plumbing: the
+force-field comparison recovers the reference data it was built from, 2H stacking geometry,
+commensurate angles and atom counts,
 the measured twist and interface type of built structures, the kinematic model against the
 analytic N-slit limit, layer-count and tilt-offset recovery, PRISM against multislice, and
 recovery of a known rotation and layer spacing by the ground-truth fields.
@@ -133,3 +188,12 @@ recovery of a known rotation and layer spacing by the ground-truth fields.
   0.43. That residual is the intended breakdown indicator — read it before trusting a count.
 - **The fitted tilt offset absorbs model error**, not just the specimen's real tilt zero:
   multislice data with no offset at all fits to −1 to −2°.
+- **The force field's stacking energies are softer than RPA.** `swmod_ilp_wse2` reproduces the
+  monolayer lattice constant (3.2889 Å vs 3.282 Å experiment) but puts the 2H interlayer
+  distance at 6.68 Å (RPA 6.50, experiment 6.49) and its stacking-energy differences at
+  roughly 45–70 % of RPA per formula unit, with AB′ (`antiparallel_MM`) furthest off
+  (6.3 vs 14.2 meV/f.u.). It also ranks 3R (`parallel_MX`) marginally below 2H, where RPA
+  has it 3.6 meV above. The binding energies and the high-energy stackings (AA, A′B) lie
+  within the scatter between the four DFT methods; the 2H, AB and AB′ distances and the AB and
+  AB′ energy differences lie outside it. Keep this in mind for reconstruction results. Figures
+  from the 2026-10-19 run; re-run `02_forcefield_check.py` for the current table.
