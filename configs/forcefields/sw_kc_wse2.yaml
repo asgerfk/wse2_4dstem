@@ -22,13 +22,4 @@ interlayer:
 references:
   - "SW: J.-W. Jiang, Stillinger–Weber parameter handbook for 2D crystals — TODO: exact reference"
   - "KC for TMDs: Naik, Maity, Maiti & Jain, J. Phys. Chem. C 123, 9770 (2019) — TODO: verify"
-validation:
-  # DFT reference interlayer distances (Å) per stacking, used by 02_forcefield_check.
-  # Named atom-over-atom because naming varies between papers. TODO: fill with sources.
-  interlayer_distance_A:
-    parallel_AA: null            # M over M, X over X
-    parallel_MX: null            # M over X
-    parallel_XM: null            # X over M
-    antiparallel_2H: null        # natural 2H: M over X and X over M
-    antiparallel_MM: null        # M over M
-    antiparallel_XX: null        # X over X
+validation: {}                   # no reference data; copy the block from swmod_ilp_wse2.yaml to compare

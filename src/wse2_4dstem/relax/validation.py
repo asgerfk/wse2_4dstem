@@ -41,6 +41,9 @@ STACKINGS: dict[str, tuple[str, int, tuple[float, float]]] = {
 }
 
 
+ATOMS_PER_FORMULA_UNIT = 3      # MX2: the stacking builders and the reference data are for MX2
+
+
 @dataclass
 class ForceFieldCheckConfig:
     forcefield: str = "sw_kc_wse2"
@@ -107,10 +110,12 @@ def monolayer_lattice_constant(ff_name: str, material: Material, scan: list[floa
     best = int(np.argmin(energies))
     window = slice(max(0, best - 2), min(len(values), best + 3))
     coefficients = np.polyfit(values[window], energies[window], 2)
+    a_min = float(-coefficients[1] / (2 * coefficients[0]))
     return {
         "a_scan_A": values.tolist(),
         "energy_eV": energies.tolist(),
-        "a_min_A": float(-coefficients[1] / (2 * coefficients[0])),
+        "a_min_A": a_min,
+        "e_min_eV": float(np.polyval(coefficients, a_min)),   # one formula unit; reference for E_b
     }
 
 
@@ -134,21 +139,54 @@ def interlayer_binding_curves(ff_name: str, material: Material, a: float, scan: 
             "energy_eV": energies.tolist(),
             "d_min_A": float(-coefficients[1] / (2 * coefficients[0])),
             "e_min_eV": float(energies[best]),
+            "n_formula_units": len(atoms) // ATOMS_PER_FORMULA_UNIT,
         }
     return curves
 
 
-def compare_to_reference(curves: dict[str, dict], reference: dict) -> dict[str, dict]:
-    """Table of FF vs DFT (distance difference, energy ordering) for the report."""
-    distances = reference.get("interlayer_distance_A", {}) if reference else {}
+def reference_values(reference: dict, method: str, quantity: str) -> dict[str, float]:
+    """`quantity` of `method` keyed by our stacking names. A paper label shared by two of our
+    names (AB → parallel_MX and parallel_XM) fills both."""
+    values = reference["methods"][method][quantity]
+    return {ours: values[label] for label, group in reference["stacking_names"].items() for ours in group}
+
+
+def compare_to_reference(curves: dict[str, dict], reference: dict,
+                         e_monolayer_eV: float | None = None) -> dict[str, dict]:
+    """Table of FF vs DFT for the report: distance d, energy relative to `energy_zero` (dE) and
+    binding energy (Eb, needs the monolayer energy at the same lattice constant).
+
+    Per stacking and quantity ``<q>_reference`` is the value of ``reference_method`` and
+    ``<q>_range`` the [min, max] over all methods (the scatter between DFT approaches).
+    Energies are per formula unit. Without reference data the reference columns are None.
+    """
     ordering = sorted(curves, key=lambda name: curves[name]["e_min_eV"])
+    zero = (reference or {}).get("energy_zero", "antiparallel_2H")
+    e_zero = curves[zero]["e_min_eV"]
+    methods = list((reference or {}).get("methods", {}))
+    main = (reference or {}).get("reference_method")
+    if methods and main not in methods:
+        raise KeyError(f"reference_method '{main}' is not one of the methods {methods}")
+
+    quantities = {"d": "d0_A", "dE": "dE0_meV_per_fu", "Eb": "Eb_meV_per_fu"}
+    per_method = {key: {m: reference_values(reference, m, quantity) for m in methods}
+                  for key, quantity in quantities.items()}
+
     table = {}
     for name, curve in curves.items():
-        dft = distances.get(name)
-        table[name] = {
-            "d_forcefield_A": curve["d_min_A"],
-            "d_dft_A": dft,
-            "difference_A": None if dft is None else float(curve["d_min_A"] - float(dft)),
+        n_fu = curve["n_formula_units"]
+        row = {
+            "d_forcefield": curve["d_min_A"],
+            "dE_forcefield": (curve["e_min_eV"] - e_zero) * 1000 / n_fu,
+            "Eb_forcefield": None if e_monolayer_eV is None
+            else (e_monolayer_eV - curve["e_min_eV"] / n_fu) * 1000,
             "energy_rank": ordering.index(name) + 1,
         }
+        for key in quantities:
+            values = [per_method[key][m][name] for m in methods]
+            row[f"{key}_reference"] = per_method[key][main][name] if methods else None
+            row[f"{key}_range"] = [min(values), max(values)] if methods else None
+        row["d_difference"] = (None if row["d_reference"] is None
+                               else row["d_forcefield"] - row["d_reference"])
+        table[name] = row
     return table

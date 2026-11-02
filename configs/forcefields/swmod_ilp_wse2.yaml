@@ -26,12 +26,37 @@ references:
   - "Interlayer potential for TMDs: Ouyang et al. (see the references on the LAMMPS doc page)"
   - "SW parameters for 2D crystals: J.-W. Jiang, http://jiangjinwu.org/sw"
 validation:
-  # DFT reference interlayer distances (Å) per stacking, used by 02_forcefield_check.
-  # Named atom-over-atom because naming varies between papers. TODO: fill with sources.
-  interlayer_distance_A:
-    parallel_AA: null            # M over M, X over X
-    parallel_MX: null            # M over X
-    parallel_XM: null            # X over M
-    antiparallel_2H: null        # natural 2H: M over X and X over M
-    antiparallel_MM: null        # M over M
-    antiparallel_XX: null        # X over X
+  # Reference data for 02_forcefield_check: WSe2 bilayer, Table III of
+  # J. He, K. Hummer, C. Franchini, "Stacking effects on the electronic and optical properties
+  # of bilayer transition metal dichalcogenides MoS2, MoSe2, WS2 and WSe2",
+  # Phys. Rev. B 89, 075409 (2014). TODO: verify the journal reference.
+  # d0 = metal-to-metal interlayer distance (Å), dE0 = energy relative to AA' (meV per MX2
+  # formula unit), Eb = binding energy (meV per formula unit).
+  reference_method: rpa          # the method compared against in the printed table
+  energy_zero: antiparallel_2H   # stacking whose energy is dE = 0 (AA' in the paper)
+  # The paper's labels → our atom-over-atom names. AB (X over M, 3R) is the same structure
+  # for parallel_MX and parallel_XM by symmetry.
+  stacking_names:
+    AA: [parallel_AA]            # eclipsed, M over M and X over X
+    "AA'": [antiparallel_2H]     # eclipsed, M over X (2H)
+    "A'B": [antiparallel_XX]     # staggered, X over X
+    AB: [parallel_MX, parallel_XM]   # staggered, X over M (3R)
+    "AB'": [antiparallel_MM]     # staggered, M over M
+  experiment_d0_A: {"AA'": 6.49}   # 2H
+  methods:
+    rpa:
+      d0_A:             {AA: 7.24, "AA'": 6.50, "A'B": 7.24, AB: 6.54, "AB'": 6.62}
+      dE0_meV_per_fu:   {AA: 38.0, "AA'": 0.0, "A'B": 39.6, AB: 3.6, "AB'": 14.2}
+      Eb_meV_per_fu:    {AA: 48.7, "AA'": 89.9, "A'B": 48.3, AB: 84.2, "AB'": 73.6}
+    dft_d2:
+      d0_A:             {AA: 7.09, "AA'": 6.54, "A'B": 7.08, AB: 6.54, "AB'": 6.59}
+      dE0_meV_per_fu:   {AA: 49.3, "AA'": 0.0, "A'B": 46.7, AB: 2.9, "AB'": 13.8}
+      Eb_meV_per_fu:    {AA: 76.5, "AA'": 125.9, "A'B": 79.0, AB: 122.8, "AB'": 111.9}
+    vdw_df:                      # optB88-vdW
+      d0_A:             {AA: 7.13, "AA'": 6.54, "A'B": 7.09, AB: 6.56, "AB'": 6.66}
+      dE0_meV_per_fu:   {AA: 37.7, "AA'": 0.0, "A'B": 37.7, AB: 3.1, "AB'": 12.8}
+      Eb_meV_per_fu:    {AA: 77.3, "AA'": 115.0, "A'B": 77.3, AB: 111.9, "AB'": 102.1}
+    pbesol:                      # no dispersion term: only the density overlap binds
+      d0_A:             {AA: 7.54, "AA'": 6.60, "A'B": 7.44, AB: 6.64, "AB'": 6.90}
+      dE0_meV_per_fu:   {AA: 18.1, "AA'": 0.0, "A'B": 17.4, AB: 3.4, "AB'": 11.0}
+      Eb_meV_per_fu:    {AA: 3.4, "AA'": 21.5, "A'B": 4.1, AB: 8.1, "AB'": 10.5}

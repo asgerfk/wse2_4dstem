@@ -202,6 +202,63 @@ def test_check_lammps_build_reports_a_binary_that_does_not_run(monkeypatch, forc
         check_lammps_build(forcefield, _fake_lmp(monkeypatch, "", returncode=1))
 
 
+def _curves_from_reference(reference, method, e_zero=-20.0, n_fu=2):
+    """Curves whose d and dE equal the reference values of `method` (inverse of the comparison)."""
+    from wse2_4dstem.relax.validation import reference_values
+    d = reference_values(reference, method, "d0_A")
+    dE = reference_values(reference, method, "dE0_meV_per_fu")
+    return {name: {"d_min_A": d[name], "e_min_eV": e_zero + dE[name] * n_fu / 1000,
+                   "n_formula_units": n_fu} for name in d}
+
+
+def test_reference_covers_every_stacking_and_method():
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.relax.validation import STACKINGS, reference_values
+
+    reference = load_forcefield("swmod_ilp_wse2").validation
+    for method in reference["methods"]:
+        for quantity in ("d0_A", "dE0_meV_per_fu", "Eb_meV_per_fu"):
+            values = reference_values(reference, method, quantity)
+            assert set(values) == set(STACKINGS), (method, quantity)
+        assert reference_values(reference, method, "dE0_meV_per_fu")["antiparallel_2H"] == 0.0
+    rpa = reference_values(reference, "rpa", "d0_A")
+    assert rpa["parallel_MX"] == rpa["parallel_XM"]            # both are the paper's AB
+
+
+def test_comparison_recovers_the_reference_it_was_built_from():
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.relax.validation import compare_to_reference
+
+    reference = load_forcefield("swmod_ilp_wse2").validation
+    table = compare_to_reference(_curves_from_reference(reference, "rpa"), reference)
+    for name, row in table.items():
+        assert row["d_difference"] == pytest.approx(0.0, abs=1e-12)
+        assert row["dE_forcefield"] == pytest.approx(row["dE_reference"], abs=1e-9)
+        for key in ("d", "dE", "Eb"):
+            low, high = row[f"{key}_range"]
+            assert low <= row[f"{key}_reference"] <= high
+        assert row["Eb_forcefield"] is None                   # no monolayer energy given
+
+
+def test_binding_energy_is_per_formula_unit():
+    from wse2_4dstem.relax.validation import compare_to_reference
+
+    # bilayer cell (2 formula units) bound by 170 meV in total → 85 meV per formula unit
+    curves = {"antiparallel_2H": {"d_min_A": 6.5, "e_min_eV": 2 * -10.0 - 0.170, "n_formula_units": 2}}
+    row = compare_to_reference(curves, {}, e_monolayer_eV=-10.0)["antiparallel_2H"]
+    assert row["Eb_forcefield"] == pytest.approx(85.0)
+    assert row["d_reference"] is None and row["dE_range"] is None     # no reference data
+
+
+def test_unknown_reference_method_raises():
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.relax.validation import compare_to_reference
+
+    reference = {**load_forcefield("swmod_ilp_wse2").validation, "reference_method": "rpa2"}
+    with pytest.raises(KeyError, match="rpa2"):
+        compare_to_reference(_curves_from_reference(reference, "rpa"), reference)
+
+
 @pytest.mark.lammps
 def test_small_twisted_cell_relaxes(tmp_path):
     """5°, 2+2 layers: energy decreases and max force < ftol. Needs LAMMPS + parameter files."""

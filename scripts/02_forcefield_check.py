@@ -19,6 +19,15 @@ from wse2_4dstem.runs import start_run
 from wse2_4dstem.sites import current_site
 
 
+def _compare(row: dict, key: str, fmt: str) -> str:
+    """'FF vs reference [min–max]' for one quantity of a `compare_to_reference` row."""
+    value = row[f"{key}_forcefield"]
+    if row[f"{key}_reference"] is None:
+        return f"{value:{fmt}} (no reference)"
+    low, high = row[f"{key}_range"]
+    return f"{value:{fmt}} vs {row[f'{key}_reference']:{fmt}} [{low:{fmt}}..{high:{fmt}}]"
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_driver_args(__doc__, argv)
     cfg = load_driver_config(args, validation.ForceFieldCheckConfig)
@@ -41,10 +50,13 @@ def main(argv: list[str] | None = None) -> None:
     curves = validation.interlayer_binding_curves(
         cfg.forcefield, material, lattice["a_min_A"], cfg.spacing_scan_A,
         site, run.path("lammps", "spacing"))
-    table = validation.compare_to_reference(curves, ff.validation)
+    table = validation.compare_to_reference(curves, ff.validation, lattice["e_min_eV"])
+    print(f"     reference: {ff.validation.get('reference_method', 'none')} "
+          f"(range over methods in brackets); energies in meV per formula unit")
     for name, row in sorted(table.items(), key=lambda item: item[1]["energy_rank"]):
-        print(f"     {name:20s} d = {row['d_forcefield_A']:.3f} Å  (DFT {row['d_dft_A']}), "
-              f"energy rank {row['energy_rank']}")
+        print(f"     {name:16s} d {_compare(row, 'd', '.3f')} Å   "
+              f"dE {_compare(row, 'dE', '.1f')}   Eb {_compare(row, 'Eb', '.1f')}   "
+              f"rank {row['energy_rank']}")
 
     run.write_json("forcefield_check.json",
                    {"lattice": lattice, "curves": curves, "comparison": table})
