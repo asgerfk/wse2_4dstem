@@ -137,6 +137,51 @@ def write_inputs(atoms: Atoms, ff: ForceField, protocol: RelaxProtocol, workdir:
     return files
 
 
+PACKAGE_OF_STYLE = {          # only used to name the package to enable in the error message
+    "full": "MOLECULE", "molecular": "MOLECULE",
+    "sw": "MANYBODY", "sw/mod": "MANYBODY",
+    "ilp/tmd": "INTERLAYER", "kolmogorov/crespi/full": "INTERLAYER",
+}
+
+
+def parse_style_lists(help_text: str) -> dict[str, set[str]]:
+    """Style lists from ``lmp -h`` output, keyed by lower-case heading ("atom styles", "pair styles", ...)."""
+    lists: dict[str, set[str]] = {}
+    current: set[str] | None = None
+    for line in help_text.splitlines():
+        heading = re.match(r"\*\s+(.+?):\s*$", line)
+        if heading:
+            current = lists.setdefault(heading.group(1).lower(), set())
+        elif current is not None:
+            current.update(line.split())
+    return lists
+
+
+def check_lammps_build(ff: ForceField, site: Site) -> None:
+    """Raise before any job starts if the LAMMPS binary lacks an atom or pair style the force
+    field needs. Runs ``lmp -h`` on one MPI rank."""
+    if not site.lammps_cmd:
+        raise RuntimeError(f"site '{site.name}' has no lammps_cmd — set it in configs/sites/{site.name}.yaml")
+    command = split_command(site.lammps_cmd.format(n=1)) + ["-h"]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"`{' '.join(command)}` failed (exit {result.returncode}):\n{result.stderr[-1000:]}")
+
+    styles = parse_style_lists(result.stdout)
+    needed = [("atom styles", ff.atom_style),
+              ("pair styles", ff.intralayer.pair_style),
+              ("pair styles", ff.interlayer.pair_style)]
+    missing = [(kind, name) for kind, name in needed if name not in styles.get(kind, set())]
+    if missing:
+        lines = [f"  {kind[:-1]} '{name}'" + (f" (package {PACKAGE_OF_STYLE[name]})" if name in PACKAGE_OF_STYLE else "")
+                 for kind, name in missing]
+        raise RuntimeError(
+            f"force field '{ff.name}' needs styles that `{' '.join(command[:-1])}` does not have:\n"
+            + "\n".join(lines)
+            + "\nRebuild LAMMPS with those packages enabled (-D PKG_<NAME>=on), see `lmp -h`."
+        )
+
+
 def run_lammps(files: LammpsFiles, site: Site, n_procs: int | None = None) -> dict:
     """Run ``site.lammps_cmd`` on the input in `files.workdir`; raise with the log tail on failure.
 
@@ -196,6 +241,7 @@ def relax(atoms: Atoms, cfg: RelaxConfig, site: Site, workdir: Path) -> Atoms:
     """check_lattice_constant → write_inputs → run_lammps → read_relaxed."""
     ff = load_forcefield(cfg.forcefield)
     check_lattice_constant(atoms, ff)
+    check_lammps_build(ff, site)
     files = write_inputs(atoms, ff, cfg.protocol, Path(workdir))
     result = run_lammps(files, site, cfg.n_procs)
     print(f"[2b] LAMMPS finished: E = {result['final_energy_eV']} eV, "

@@ -14,6 +14,7 @@ from wse2_4dstem.materials import load_material
 from wse2_4dstem.plotting.figures import forcefield_check
 from wse2_4dstem.relax import validation
 from wse2_4dstem.relax.forcefields import load_forcefield
+from wse2_4dstem.relax.lammps import check_lammps_build
 from wse2_4dstem.runs import start_run
 from wse2_4dstem.sites import current_site
 
@@ -29,6 +30,7 @@ def main(argv: list[str] | None = None) -> None:
 
     material = load_material(cfg.material)
     ff = load_forcefield(cfg.forcefield)
+    check_lammps_build(ff, site)
 
     lattice = validation.monolayer_lattice_constant(
         cfg.forcefield, material, cfg.a_scan_A, site, run.path("lammps", "lattice"))

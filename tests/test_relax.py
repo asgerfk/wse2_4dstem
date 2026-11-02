@@ -144,6 +144,64 @@ def test_lattice_constant_mismatch_raises(atoms, forcefield):
         check_lattice_constant(atoms, unknown)
 
 
+LMP_HELP = """\
+Large-scale Atomic/Molecular Massively Parallel Simulator
+
+List of individual style options included in this LAMMPS executable
+
+* Atom styles:
+
+atomic        body          charge        {atom_extra}
+
+* Integrate styles:
+
+nve           nvt
+
+* Pair styles:
+
+adp           eam           kolmogorov/crespi/full      sw
+lj/cut
+
+* Bond styles:
+
+zero
+"""
+
+
+def _fake_lmp(monkeypatch, help_text, returncode=0):
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], returncode, stdout=help_text, stderr="boom"))
+    return dataclasses.replace(__import__("wse2_4dstem.sites", fromlist=["Site"]).Site(name="t"),
+                               lammps_cmd="mpirun -np {n} lmp")
+
+
+def test_parse_style_lists_splits_on_headings():
+    from wse2_4dstem.relax.lammps import parse_style_lists
+
+    styles = parse_style_lists(LMP_HELP.format(atom_extra="full"))
+    assert {"atomic", "full"} <= styles["atom styles"]
+    assert {"sw", "kolmogorov/crespi/full", "lj/cut"} <= styles["pair styles"]
+    assert "zero" not in styles["pair styles"] and "nve" not in styles["atom styles"]
+
+
+def test_check_lammps_build_names_the_missing_package(monkeypatch, forcefield):
+    from wse2_4dstem.relax.lammps import check_lammps_build
+
+    check_lammps_build(forcefield, _fake_lmp(monkeypatch, LMP_HELP.format(atom_extra="full")))
+
+    site = _fake_lmp(monkeypatch, LMP_HELP.format(atom_extra=""))      # binary without MOLECULE
+    with pytest.raises(RuntimeError, match=r"atom style 'full' \(package MOLECULE\)"):
+        check_lammps_build(forcefield, site)
+
+
+def test_check_lammps_build_reports_a_binary_that_does_not_run(monkeypatch, forcefield):
+    from wse2_4dstem.relax.lammps import check_lammps_build
+
+    with pytest.raises(RuntimeError, match="exit 1"):
+        check_lammps_build(forcefield, _fake_lmp(monkeypatch, "", returncode=1))
+
+
 @pytest.mark.lammps
 def test_small_twisted_cell_relaxes(tmp_path):
     """5°, 2+2 layers: energy decreases and max force < ftol. Needs LAMMPS + parameter files."""
