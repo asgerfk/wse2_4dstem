@@ -1,0 +1,14 @@
+# Strain-mapping regime: non-overlapping disks. Large cell so each disk is several pixels wide
+# (angular pixel = λ / cell size ≈ 0.26 mrad at 16 nm, 80 kV). PRISM makes the scan cheap.
+# Expected size: ~300 positions × ~0.9 MB ≈ 0.3 GB.
+extends: fourdstem/base.yaml
+structure:
+  lateral_extent_A: 160
+probe:
+  semiangle_mrad: 1.5
+method: prism
+detector:
+  max_angle_mrad: 60
+  virtual:
+    bf: [0.0, 1.5]
+    df: [3.0, 60.0]

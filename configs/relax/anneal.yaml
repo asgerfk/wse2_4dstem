@@ -1,0 +1,8 @@
+# Same as default, with a short low-temperature MD before the final minimisation.
+extends: relax/default.yaml
+protocol:
+  anneal:
+    temperature_K: 50
+    steps: 20000
+    timestep_fs: 1.0
+    seed: 1

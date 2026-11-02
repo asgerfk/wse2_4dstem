@@ -1,0 +1,14 @@
+# → wse2_4dstem.sim.convergence.ConvergenceConfig (scripts/01a_convergence.py)
+energy_eV: 80000
+material: wse2
+potential:                       # baseline values held fixed while another parameter is swept
+  sampling_A: 0.05
+  slicing: atomic_planes
+  n_frozen_phonons: 8
+sweeps:
+  sampling_A: [0.10, 0.07, 0.05, 0.035, 0.025]
+  n_frozen_phonons: [1, 2, 4, 8, 16]
+  slicing: [6.48, 3.24, 1.62, 0.81, atomic_planes]   # Å per slice, or one slice per atomic plane
+n_layers_slicing_sweep: 5
+lateral_repeat: 5
+tolerance: 0.02

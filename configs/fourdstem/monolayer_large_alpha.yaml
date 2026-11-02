@@ -1,0 +1,18 @@
+# Atomic-resolution regime: overlapping disks, ~1 Å probe, small cell, multislice.
+# Expected size: ~450 positions × ~0.4 MB ≈ 0.2 GB.
+extends: fourdstem/base.yaml
+structure:
+  lateral_extent_A: 30
+probe:
+  semiangle_mrad: 25
+method: multislice
+scan:
+  region: unit_cell
+  step_A: 0.2
+detector:
+  max_angle_mrad: 200
+  virtual:
+    bf: [0.0, 25.0]
+    abf: [12.5, 25.0]
+    adf: [40.0, 100.0]
+    haadf: [100.0, 200.0]

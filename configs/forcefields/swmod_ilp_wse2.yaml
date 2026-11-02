@@ -1,0 +1,37 @@
+# Force field → wse2_4dstem.relax.forcefields.ForceField
+# Default for twisted WSe2. Both parameter files SHIP WITH LAMMPS — copy them from its
+# `potentials/` directory into configs/forcefields/params/ (see the README there).
+# Needs a LAMMPS built with the INTERLAYER and MANYBODY packages.
+name: swmod_ilp_wse2
+description: >
+  sw/mod within each layer + ilp/tmd (anisotropic interlayer potential for TMDs) between
+  layers. This is the combination documented by LAMMPS for TMD multilayers; the ilp/tmd
+  parameterisation was fitted including bilayer WSe2, so it is the better-supported choice
+  for this project than Kolmogorov-Crespi.
+lattice_constant_A: 3.2889       # from scripts/02_forcefield_check.py, 2026-10-19 (experiment: 3.282)
+units: metal                     # TMD.ILP is parameterised for metal units
+atom_style: full                 # ILP uses the molecule ID as the layer identifier
+intralayer:
+  pair_style: sw/mod
+  params_file: params/tmd.sw.mod
+  one_instance_per_layer: true
+  sublayer_elements: [Se, W, Se] # labels as they appear in tmd.sw.mod; both chalcogens use "Se"
+interlayer:
+  pair_style: ilp/tmd
+  pair_style_args: "16.0 1"      # global cutoff (Å), taper flag — as in the LAMMPS example
+  params_file: params/TMD.ILP
+references:
+  - "LAMMPS pair_style ilp/tmd docs: https://docs.lammps.org/pair_ilp_tmd.html (added 17Feb2022)"
+  - "LAMMPS pair_style sw/mod docs: https://docs.lammps.org/pair_sw.html"
+  - "Interlayer potential for TMDs: Ouyang et al. (see the references on the LAMMPS doc page)"
+  - "SW parameters for 2D crystals: J.-W. Jiang, http://jiangjinwu.org/sw"
+validation:
+  # DFT reference interlayer distances (Å) per stacking, used by 02_forcefield_check.
+  # Named atom-over-atom because naming varies between papers. TODO: fill with sources.
+  interlayer_distance_A:
+    parallel_AA: null            # M over M, X over X
+    parallel_MX: null            # M over X
+    parallel_XM: null            # X over M
+    antiparallel_2H: null        # natural 2H: M over X and X over M
+    antiparallel_MM: null        # M over M
+    antiparallel_XX: null        # X over X

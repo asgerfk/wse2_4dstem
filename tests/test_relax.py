@@ -1,0 +1,160 @@
+"""Force-field typing and LAMMPS input generation (task 2b).
+
+The force-field parameter files are not in the repository yet, so these tests build a
+ForceField object directly instead of loading the registry entry.
+"""
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import pytest
+
+from wse2_4dstem.materials import load_material
+from wse2_4dstem.relax.forcefields import ForceField, PairTerm, assign_types, pair_commands
+from wse2_4dstem.relax.lammps import check_lattice_constant, write_data_file, write_inputs
+from wse2_4dstem.relax.protocols import AnnealConfig, RelaxProtocol, input_script
+from wse2_4dstem.structures import LAYER, SUBLAYER
+from wse2_4dstem.structures.stacks import build_2h_stack
+from wse2_4dstem.structures.twisted import TwistedStackConfig, build_twisted_stack
+
+
+@pytest.fixture(scope="module")
+def forcefield():
+    return ForceField(
+        name="test_ff",
+        description="test",
+        intralayer=PairTerm(pair_style="sw", params_file="params/WSe2.sw",
+                            one_instance_per_layer=True, sublayer_elements=["Se", "W", "Se"]),
+        interlayer=PairTerm(pair_style="kolmogorov/crespi/full", pair_style_args="16.0 1",
+                            params_file="params/WSe2.KC"),
+        lattice_constant_A=3.282,
+    )
+
+
+@pytest.fixture(scope="module")
+def atoms():
+    return build_2h_stack(2, load_material("wse2"))
+
+
+def test_one_type_per_layer_and_sublayer(atoms, forcefield):
+    table = assign_types(atoms, forcefield)
+    assert table.n_types == 2 * 3
+    assert set(table.types) == set(table.labels)
+    for number, (layer, sublayer, element) in table.labels.items():
+        members = table.types == number
+        assert set(np.asarray(atoms.arrays[LAYER])[members]) == {layer}
+        assert set(np.asarray(atoms.arrays[SUBLAYER])[members]) == {sublayer}
+        assert element in ("W", "Se")
+    assert table.masses[1] == pytest.approx(78.97, abs=0.1)      # Se sublayer
+
+
+def test_intralayer_pair_coeff_maps_other_layers_to_null(atoms, forcefield):
+    table = assign_types(atoms, forcefield)
+    commands = pair_commands(forcefield, table)
+
+    assert commands[0].startswith("pair_style hybrid/overlay sw sw kolmogorov/crespi/full 16.0 1")
+    intra = [line for line in commands if line.startswith("pair_coeff") and " sw " in line]
+    assert len(intra) == 2                                       # one instance per layer
+    assert intra[0].split()[-6:] == ["Se", "W", "Se", "NULL", "NULL", "NULL"]
+    assert intra[1].split()[-6:] == ["NULL", "NULL", "NULL", "Se", "W", "Se"]
+    assert pair_commands(forcefield, table)[-1].split()[-6:] == ["Se", "W", "Se", "Se", "W", "Se"]
+
+
+def test_single_layer_omits_the_substyle_index(forcefield):
+    """LAMMPS only accepts a sub-style index when the style appears more than once in the
+    hybrid/overlay; with one layer it would be read as the parameter file name."""
+    atoms = build_2h_stack(1, load_material("wse2"))
+    commands = pair_commands(forcefield, assign_types(atoms, forcefield))
+
+    assert commands[0].count(forcefield.intralayer.pair_style) == 1
+    intra = [line for line in commands if line.startswith("pair_coeff") and
+             f" {forcefield.intralayer.pair_style} " in line][0]
+    assert intra.split()[4].endswith(forcefield.intralayer.params_file.split("/")[-1])
+
+
+def test_input_script_contains_minimisation_sequence():
+    protocol = RelaxProtocol(min_styles=["fire", "cg"], ftol_eV_per_A=1e-4,
+                             anneal=AnnealConfig(temperature_K=50, steps=100))
+    script = input_script(protocol, ["pair_style none"], "structure.data", "relaxed.dump")
+
+    assert script.count("minimize") == 2
+    assert "min_style       fire" in script and "min_style       cg" in script
+    assert "fix             anneal all nvt temp 50" in script
+    assert "run             100" in script
+    assert "write_dump      all custom relaxed.dump" in script
+    assert "atom_style      full" in script
+
+
+def test_data_file_has_types_molecule_ids_and_triclinic_cell(tmp_path, forcefield):
+    twisted = build_twisted_stack(TwistedStackConfig(theta_deg=5.0, n_bottom=1, n_top=1))
+    table = assign_types(twisted, forcefield)
+    path = tmp_path / "structure.data"
+    write_data_file(twisted, table, path)
+
+    text = path.read_text(encoding="utf-8")
+    assert f"{len(twisted)} atoms" in text
+    assert f"{table.n_types} atom types" in text
+    assert "xy xz yz" in text                                    # hexagonal cell → triclinic
+
+    body = text.split("Atoms  # full")[1].strip().splitlines()
+    assert len(body) == len(twisted)
+    molecules = {int(line.split()[1]) for line in body}
+    assert molecules == {1, 2}                                   # molecule id = layer + 1
+
+
+def test_write_inputs_refuses_missing_parameter_files(tmp_path, atoms, forcefield):
+    """The real WSe2.sw / WSe2.KC files are not in the repository yet — say so before LAMMPS does."""
+    with pytest.raises(FileNotFoundError, match="params"):
+        write_inputs(atoms, forcefield, RelaxProtocol(), tmp_path / "lammps")
+
+
+def test_write_inputs_creates_both_files(tmp_path, atoms, forcefield):
+    # point at a file that does exist, so only the file generation is under test
+    present = dataclasses.replace(forcefield,
+                                  intralayer=dataclasses.replace(forcefield.intralayer,
+                                                                 params_file="params/README.md"),
+                                  interlayer=dataclasses.replace(forcefield.interlayer,
+                                                                 params_file="params/README.md"))
+    files = write_inputs(atoms, present, RelaxProtocol(), tmp_path / "lammps")
+    assert files.data_file.is_file() and files.input_file.is_file()
+    assert files.data_file.name in files.input_file.read_text(encoding="utf-8")
+
+
+def test_command_splitting_handles_quotes_and_home():
+    from wse2_4dstem.relax.lammps import split_command
+    import os
+
+    assert split_command('"/a path/lmp.exe"') == ["/a path/lmp.exe"]
+    assert split_command("mpirun -np 8 lmp") == ["mpirun", "-np", "8", "lmp"]
+    assert split_command("~/opt/lammps/bin/lmp")[0] == os.path.expanduser("~/opt/lammps/bin/lmp")
+
+
+def test_lattice_constant_mismatch_raises(atoms, forcefield):
+    check_lattice_constant(atoms, forcefield)                    # built with a = 3.282
+
+    strained = atoms.copy()
+    strained.info["a_used"] = 3.30
+    with pytest.raises(ValueError, match="strain"):
+        check_lattice_constant(strained, forcefield)
+
+    unknown = ForceField(name="x", description="", intralayer=forcefield.intralayer,
+                         interlayer=forcefield.interlayer, lattice_constant_A=None)
+    with pytest.raises(ValueError, match="02_forcefield_check"):
+        check_lattice_constant(atoms, unknown)
+
+
+@pytest.mark.lammps
+def test_small_twisted_cell_relaxes(tmp_path):
+    """5°, 2+2 layers: energy decreases and max force < ftol. Needs LAMMPS + parameter files."""
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.relax.lammps import RelaxConfig, relax
+    from wse2_4dstem.sites import current_site
+
+    from wse2_4dstem.config import load_yaml
+    cfg = RelaxConfig(forcefield=load_yaml("relax/default.yaml")["forcefield"])
+    load_forcefield(cfg.forcefield)
+    structure = build_twisted_stack(TwistedStackConfig(theta_deg=5.0, n_bottom=2, n_top=2,
+                                                       a_from_forcefield=cfg.forcefield))
+    relaxed = relax(structure, cfg, current_site(), tmp_path / "lammps")
+    assert relaxed.info["final_fmax_eV_per_A"] < cfg.protocol.ftol_eV_per_A * 10

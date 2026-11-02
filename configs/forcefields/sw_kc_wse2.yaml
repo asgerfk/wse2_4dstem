@@ -1,0 +1,34 @@
+# Force field → wse2_4dstem.relax.forcefields.ForceField
+# Swap force fields by adding another file like this one (e.g. ilp_tmd_wse2.yaml) and
+# pointing `forcefield:` in the relax config at it.
+name: sw_kc_wse2
+description: >
+  ALTERNATIVE, not set up. Stillinger–Weber within each layer + Kolmogorov–Crespi between
+  layers. KC parameters for TMDs are not shipped with LAMMPS and would have to be transcribed
+  from the paper that fitted them, so swmod_ilp_wse2 is the default instead. Keep this only
+  if you want to compare two interlayer potentials.
+lattice_constant_A: null         # TODO(2b): the FF's own equilibrium a, from 02_forcefield_check
+units: metal
+atom_style: full                 # molecule ID = layer index (needed by KC)
+intralayer:
+  pair_style: sw
+  params_file: params/WSe2.sw    # TODO(2b): obtain
+  one_instance_per_layer: true
+  sublayer_elements: [Se, W, Se] # TODO(2b): match the labels used in the params file (some use separate top/bottom Se types)
+interlayer:
+  pair_style: kolmogorov/crespi/full
+  pair_style_args: "16.0 1"      # TODO(2b): cutoff (Å) and taper flag as recommended with the parameters
+  params_file: params/WSe2.KC    # TODO(2b): obtain
+references:
+  - "SW: J.-W. Jiang, Stillinger–Weber parameter handbook for 2D crystals — TODO: exact reference"
+  - "KC for TMDs: Naik, Maity, Maiti & Jain, J. Phys. Chem. C 123, 9770 (2019) — TODO: verify"
+validation:
+  # DFT reference interlayer distances (Å) per stacking, used by 02_forcefield_check.
+  # Named atom-over-atom because naming varies between papers. TODO: fill with sources.
+  interlayer_distance_A:
+    parallel_AA: null            # M over M, X over X
+    parallel_MX: null            # M over X
+    parallel_XM: null            # X over M
+    antiparallel_2H: null        # natural 2H: M over X and X over M
+    antiparallel_MM: null        # M over M
+    antiparallel_XX: null        # X over X

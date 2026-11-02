@@ -1,0 +1,18 @@
+# → wse2_4dstem.sim.fourdstem.FourDSTEMConfig (scripts/01b_fourdstem_basic.py)
+# Shared defaults for the basic 4D-STEM runs; the files next to this one override them.
+extends: production/wse2_80kV.yaml
+structure:
+  material: wse2
+  n_layers: 1
+  lateral_extent_A: 30
+  vacuum_A: 10
+probe:
+  semiangle_mrad: 1.5
+  defocus_A: 0.0
+scan:
+  region: unit_cell
+  step_A: 0.25
+detector:
+  max_angle_mrad: 60
+  downsample_to: null
+method: multislice

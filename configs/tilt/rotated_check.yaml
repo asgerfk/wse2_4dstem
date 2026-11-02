@@ -1,0 +1,9 @@
+# → wse2_4dstem.tilt.series.RotatedCheckConfig (scripts/03b_tilt_rotated_check.py)
+extends: production/wse2_80kV.yaml
+material: wse2
+n_layers: 3
+tilt_deg: 8.0
+flake_size_A: 100
+cell_padding_A: 30
+aperture_radius: 0.05
+max_angle_mrad: 120

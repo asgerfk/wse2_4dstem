@@ -1,0 +1,10 @@
+# → wse2_4dstem.structures.twisted.TwistedStackConfig (scripts/02a_build_twisted.py)
+# Vertical split of a 2H crystal (lift top part, twist, put back) → always antiparallel.
+material: wse2
+n_bottom: 2
+n_top: 2
+theta_deg: 2.0
+interface: antiparallel
+r: 1
+a_from_forcefield: swmod_ilp_wse2     # built for relaxation → use the force field's lattice constant
+vacuum_A: 20

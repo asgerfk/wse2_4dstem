@@ -1,0 +1,27 @@
+# Site → wse2_4dstem.sites.Site. LSF defaults mirror the BSc submission/submit_*.sh scripts.
+name: dtu_hpc
+data_root: /work3/s234448/wse2_4dstem   # unlimited quota; home is only 30 GB
+n_threads: null            # inside jobs: $LSB_DJOB_NUMPROC
+device: cpu
+lammps_cmd: mpirun -np {n} ~/opt/lammps/bin/lmp   # private build (none of the modules has INTERLAYER)
+lsf:
+  project_root: $HOME/projects/wse2_4dstem   # keep the checkout name in step with the repo
+  venv: $HOME/projects/wse2_4dstem/myenv    # TODO: point at wherever your venv actually lives
+  email: asgerkirkebaek@gmail.com
+  modules:
+    - python3/3.11.9
+  # None of the seven lammps modules has the INTERLAYER package (checked 2026-10-19), so
+  # ilp/tmd is unavailable and 2b needs a private build — see README "Building LAMMPS".
+  # With a private build there is no module python to clash with, so no separate venv either.
+  lammps_module: null
+  venv_lammps: null
+  # a private MPI build needs its compiler/MPI libraries at run time:
+  lammps_modules_extra:      # from `ldd ~/opt/lammps/bin/lmp` (2026-11-02): GCC 12.3.0 libs + OpenMPI 4.1.5
+    - gcc/12.3.0-binutils-2.40
+    - mpi/4.1.5-gcc-12.3.0-binutils-2.40
+  queue_cpu: hpc
+  # gpuh100 (80 GB) had the shortest queue on 2026-11-02; others: gpua100, gpul40s, gpua40, gpua10, gpuv100
+  queue_gpu: gpuh100
+  cuda_module: cuda/12.4   # H100 needs CUDA >= 11.8; install cupy-cuda12x in the venv
+  mem_per_core_gb: 4
+  walltime: "12:00"

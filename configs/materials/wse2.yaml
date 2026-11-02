@@ -1,0 +1,19 @@
+# Material registry entry → wse2_4dstem.materials.Material
+name: wse2
+formula: WSe2
+metal: W
+chalcogen: Se
+a_A: 3.282                 # bulk 2H-WSe2, in-plane
+d_interlayer_A: 6.48       # c/2 with c = 12.96 Å
+chalcogen_height_A: 1.67   # Se plane above/below the W plane (Se–Se ≈ 3.34 Å within a layer)
+dw_sigmas_A:               # 1D RMS thermal displacement at room temperature (frozen phonons)
+  W: 0.065                 # PROVISIONAL, see sources
+  Se: 0.075                # PROVISIONAL, see sources
+sources:
+  a_A: "Schutte, de Boer & Jellinek, J. Solid State Chem. 70, 207 (1987) — TODO: verify"
+  d_interlayer_A: "same reference (c = 12.96 Å) — TODO: verify"
+  chalcogen_height_A: "Se–Se ≈ 3.34 Å within a layer — TODO: verify against a refinement"
+  dw_sigmas_A: >
+    PROVISIONAL: sigma = sqrt(B_iso / (8*pi^2)) with B_iso ~ 0.33 A^2 (W) and ~0.44 A^2 (Se)
+    at 300 K. TODO: replace with values from a published WSe2 refinement. The 01a convergence
+    study shows how much the Bragg intensities actually depend on these.

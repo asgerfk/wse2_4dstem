@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wse2_4dstem"
+version = "0.1.0"
+description = "Simulation (and later analysis) of 4D-STEM on twisted WSe2 multilayers"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "abtem==1.0.9",   # pinned: the abTEM API changed a lot around 1.0
+    "ase",
+    "numpy",
+    "scipy",
+    "matplotlib",
+    "zarr",
+    "pyyaml",
+    "pandas",
+    "jinja2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+# analysis = ["py4DSTEM"]   # added when the strain analysis starts
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: takes more than a few seconds (multislice etc.)",
+    "lammps: needs a LAMMPS executable",
+    "gpu: needs a CUDA GPU",
+]

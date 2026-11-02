@@ -1,0 +1,5 @@
+# → wse2_4dstem.relax.validation.ForceFieldCheckConfig (scripts/02_forcefield_check.py)
+forcefield: swmod_ilp_wse2
+material: wse2
+a_scan_A: [3.20, 3.36, 0.005]        # start, stop, step
+spacing_scan_A: [5.8, 7.6, 0.02]     # interlayer distance scan

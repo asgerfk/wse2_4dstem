@@ -1,0 +1,15 @@
+# → wse2_4dstem.relax.lammps.RelaxConfig (scripts/02b_relax.py)
+# Set the input with: --set structure=<path to a 02a structure.extxyz>
+structure: ""
+forcefield: swmod_ilp_wse2
+protocol:
+  min_styles: [fire, cg]
+  etol: 0.0
+  ftol_eV_per_A: 1.0e-4
+  maxiter: 100000
+  maxeval: 1000000
+  fix_inplane_cell: true
+  boundary: p p p
+  anneal: null
+  dump_every: 0
+n_procs: null

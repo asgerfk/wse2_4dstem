@@ -1,0 +1,55 @@
+# Data contracts
+
+The files passed between pipeline steps. Any new builder or analysis that reads/writes these
+formats works with everything else. Each contract has a `schema_version`; bump it when a change
+would break existing readers, and keep readers for old versions where cheap.
+
+## 1. Structure file (`*.extxyz`) — `structure_schema_version = 1`
+
+Written by `wse2_4dstem.structures.io.write_structure`, validated by `validate_structure`.
+Produced by step 2a (builder), rewritten by 2b (relaxation), read by 2c, 1b and 3a.
+
+**Per-atom arrays**
+
+| Array | Type | Meaning |
+|---|---|---|
+| `layer` | int | Layer index, 0 = bottom layer of the whole stack |
+| `block` | int | 0 = bottom block, 1 = top (twisted) block; single-orientation stacks are all 0 |
+| `sublayer` | int | 0 = chalcogen below the metal plane, 1 = metal, 2 = chalcogen above |
+| `atom_uid` | int | Stable id assigned by the builder; survives relaxation and re-ordering |
+| `positions_rigid` | float (3) | Position in the unrelaxed (rigid) structure — reference for displacement fields |
+
+**`atoms.info`**
+
+| Key | Meaning |
+|---|---|
+| `schema_version` | Structure contract version |
+| `material` | Material registry name, e.g. `wse2` |
+| `n_bottom`, `n_top` | Layers in each block (`n_top = 0` for single-orientation stacks) |
+| `interface` | `parallel`, `antiparallel`, or `none` |
+| `theta_requested`, `theta_actual` | Twist in degrees (requested vs nearest commensurate) |
+| `m`, `r` | Commensurate-cell indices (0 for untwisted stacks) |
+| `a_used` | In-plane lattice constant used to build the structure (Å) |
+| `forcefield` | Force-field name after relaxation; absent for rigid structures |
+| `relaxed` | `True` after step 2b |
+
+Cell: hexagonal (60°) supercell for twisted stacks — LAMMPS handles it directly;
+`structures.io.to_abtem()` orthogonalises it (twice the atoms) for abTEM.
+
+## 2. Simulation output — abTEM zarr + `run.json`
+
+- Measurements are written with `measurement.to_zarr(path)` and read with `abtem.from_zarr(path)`.
+- Every run directory contains `run.json` (`wse2_4dstem.runs`): resolved config, git commit and
+  dirty flag, package versions, site, seed, start/end time, status, `run_schema_version`.
+- Small derived results (Bragg intensities, fits, virtual images) go next to it as JSON/npz.
+
+## 3. Ground-truth maps (`*.npz`) — `groundtruth_schema_version = 1`
+
+Written by `wse2_4dstem.groundtruth.fields.save_maps`.
+
+| Key | Meaning |
+|---|---|
+| `x`, `y` | 1D grid coordinates (Å) |
+| `field__<name>` | 2D (or stacked 3D: layer/interface × y × x) arrays, e.g. `field__interlayer_spacing` |
+| `units__<name>` | Unit string for each field |
+| `meta` | JSON string: source structure, layers/interfaces covered, grid spacing, schema version |

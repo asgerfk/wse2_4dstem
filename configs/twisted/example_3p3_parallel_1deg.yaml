@@ -1,0 +1,7 @@
+# Lateral tear-and-stack of a 3-layer flake: layers 1 and 3 of a 2H stack have the same
+# orientation → parallel interface (see wse2_4dstem.structures.fabrication.interface_for).
+extends: twisted/example_2p2_antiparallel_2deg.yaml
+n_bottom: 3
+n_top: 3
+theta_deg: 1.0
+interface: parallel

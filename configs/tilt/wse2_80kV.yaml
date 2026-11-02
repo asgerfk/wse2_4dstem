@@ -1,0 +1,20 @@
+# → wse2_4dstem.tilt.series.TiltSeriesConfig (scripts/03a_tilt_series.py)
+extends: production/wse2_80kV.yaml
+material: wse2
+n_layers: [1, 2, 3, 4, 5, 6, 8]
+lateral_repeat: 5
+tilt:
+  max_deg: 8.0           # 2 layers reach the first relrod zero at ~6° using {0,2}
+  step_deg: 0.5
+  fine_below_deg: 3.0
+  fine_step_deg: 0.25
+  axis: x
+  mode: shear_atoms      # "beam" uses abTEM's tilted propagator and then needs thin uniform slices
+save_patterns: false
+aperture_radius: 0.05    # 1/Å
+max_angle_mrad: 120
+fit:
+  n_candidates: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  fit_tilt_offset: true
+  tilt_offset_bounds_deg: [-3.0, 3.0]
+  reflections: [[0, 1], [1, -1], [0, 2]]

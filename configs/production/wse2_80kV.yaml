@@ -1,0 +1,12 @@
+# Production multislice parameters for WSe₂ at 80 kV. Every simulation config `extends` this.
+# PROVISIONAL until scripts/01a_convergence.py has run — then replace with the converged values
+# and note the convergence run directory here.
+# Only keys shared by all simulation configs (energy_eV, potential) belong in this file.
+energy_eV: 80000
+potential:
+  sampling_A: 0.05
+  slicing: atomic_planes
+  n_frozen_phonons: 8
+  parametrization: lobato
+  projection: infinite
+  seed: 0

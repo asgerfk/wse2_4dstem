@@ -1,0 +1,4 @@
+# 300 kV: weaker scattering keeps the kinematic model valid to thicker stacks.
+extends:
+  - tilt/wse2_80kV.yaml
+  - production/wse2_300kV.yaml

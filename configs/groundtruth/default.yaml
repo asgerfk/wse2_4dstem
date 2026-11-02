@@ -1,0 +1,7 @@
+# → wse2_4dstem.groundtruth.fields.GroundTruthConfig (scripts/02c_groundtruth.py)
+# Set the input with: --set structure=<path to a 02b relaxed.extxyz>
+structure: ""
+grid_spacing_A: 1.0
+sublattice: metal
+layers: null            # all layers
+interpolation: linear

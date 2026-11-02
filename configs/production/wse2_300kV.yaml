@@ -1,0 +1,3 @@
+# Production parameters at 300 kV. PROVISIONAL until 01a has been run at 300 kV.
+extends: production/wse2_80kV.yaml
+energy_eV: 300000

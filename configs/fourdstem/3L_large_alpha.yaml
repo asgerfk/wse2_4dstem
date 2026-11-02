@@ -1,0 +1,4 @@
+# Same as the monolayer large-α run, for a 3-layer 2H stack.
+extends: fourdstem/monolayer_large_alpha.yaml
+structure:
+  n_layers: 3

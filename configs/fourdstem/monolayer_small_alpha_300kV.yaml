@@ -1,0 +1,4 @@
+# Multiple bases merge left to right: the 300 kV production values override the 80 kV ones.
+extends:
+  - fourdstem/monolayer_small_alpha.yaml
+  - production/wse2_300kV.yaml

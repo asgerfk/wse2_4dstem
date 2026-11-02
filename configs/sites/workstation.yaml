@@ -1,0 +1,7 @@
+# Site → wse2_4dstem.sites.Site
+name: workstation
+data_root: null            # TODO: set once the remote workstation is available
+n_threads: null            # os.cpu_count()
+device: cpu                # TODO: "gpu" if it has a CUDA GPU (then also install cupy)
+lammps_cmd: null
+lsf: null

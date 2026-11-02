@@ -1,0 +1,7 @@
+# Site → wse2_4dstem.sites.Site. Selected with --site laptop or WSE2_4DSTEM_SITE=laptop (default).
+name: laptop
+data_root: data            # relative to the repo root → wse2_4dstem/data (gitignored)
+n_threads: 4               # 2-core i7-7600U with hyperthreading
+device: cpu
+lammps_cmd: '"C:/Users/Asger/AppData/Local/LAMMPS 30Sep2026/bin/lmp.exe"'   # quoted: the path has a space
+lsf: null
