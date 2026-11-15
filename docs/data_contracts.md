@@ -52,4 +52,4 @@ Written by `wse2_4dstem.groundtruth.fields.save_maps`.
 | `x`, `y` | 1D grid coordinates (Å) |
 | `field__<name>` | 2D (or stacked 3D: layer/interface × y × x) arrays, e.g. `field__interlayer_spacing` |
 | `units__<name>` | Unit string for each field |
-| `meta` | JSON string: source structure, layers/interfaces covered, grid spacing, schema version |
+| `meta` | JSON string: source structure, layers/interfaces covered, grid spacing, in-plane cell (`cell_xy_A`), schema version, and `summary` (incl. `depth_profile`: spreads per layer/interface vs position from the twisted interface) |

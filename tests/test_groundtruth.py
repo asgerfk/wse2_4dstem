@@ -92,3 +92,92 @@ def test_grid_covers_the_cell(rigid):
     corners = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]) @ np.asarray(rigid.cell)[:2, :2]
     assert x[0] <= corners[:, 0].min() and x[-1] >= corners[:, 0].max() - 1.0
     assert y[0] <= corners[:, 1].min() and y[-1] >= corners[:, 1].max() - 1.0
+
+
+# --- depth profile --------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def rigid_2p2():
+    """2+2 layers, so there is an interface on each side of the twisted one."""
+    return build_twisted_stack(TwistedStackConfig(theta_deg=5.0, n_bottom=2, n_top=2))
+
+
+def _wave(atoms, layer: int) -> tuple[np.ndarray, np.ndarray]:
+    """(mask of `layer`, cos/sin phase 2π g·r) for g = the first reciprocal vector of the cell,
+    so the wave is periodic in the supercell."""
+    from wse2_4dstem.structures import POSITIONS_RIGID
+    g = np.linalg.inv(np.asarray(atoms.cell)[:2, :2]).T[0]
+    mask = np.asarray(atoms.arrays[LAYER]) == layer
+    phase = 2 * np.pi * np.asarray(atoms.arrays[POSITIONS_RIGID])[mask, :2] @ g
+    return mask, phase, g
+
+
+def _profile(atoms, layers=None):
+    """Depth profile; `layers` limits the work to what a test looks at (the stacking map is
+    the slow part, and the twisted interface 1-2 must stay included)."""
+    cfg = GroundTruthConfig(grid_spacing_A=1.5, layers=layers)
+    return compute_all(atoms, cfg).meta["summary"]["depth_profile"]
+
+
+@pytest.fixture(scope="module")
+def rigid_profile(rigid_2p2):
+    return _profile(rigid_2p2)
+
+
+def test_depth_positions_are_symmetric_about_the_twisted_interface(rigid_profile):
+    profile = rigid_profile
+    assert profile["twisted_interface"] == 1
+    assert [row["position"] for row in profile["layers"]] == [-1.5, -0.5, 0.5, 1.5]
+    assert [row["position"] for row in profile["interfaces"]] == [-1, 0, 1]
+
+
+def test_rigid_structure_has_a_flat_depth_profile(rigid_profile):
+    profile = rigid_profile
+    for row in profile["layers"]:
+        assert row["local_rotation_std_deg"] < 1e-9
+        assert row["inplane_displacement_rms_A"] < 1e-9
+        assert row["vertical_displacement_std_A"] < 1e-9
+    for row in profile["interfaces"]:
+        assert row["spacing_std_A"] < 1e-9
+
+
+def test_known_corrugation_is_recovered(rigid_2p2):
+    amplitude = 0.05
+    atoms = rigid_2p2.copy()
+    mask, phase, _ = _wave(atoms, 3)
+    positions = atoms.get_positions()
+    positions[mask, 2] += amplitude * np.cos(phase)
+    atoms.set_positions(positions)
+
+    profile = _profile(atoms, layers=[1, 2, 3])        # layers 1-3, interfaces 1-2 and 2-3
+    expected = amplitude / np.sqrt(2)
+    top, *others = profile["layers"][::-1]
+    assert top["layer"] == 3
+    assert top["vertical_displacement_std_A"] == pytest.approx(expected, rel=0.03)
+    assert all(row["vertical_displacement_std_A"] < 1e-9 for row in others)
+    twisted, upper = profile["interfaces"]
+    assert upper["spacing_std_A"] == pytest.approx(expected, rel=0.03)
+    assert twisted["spacing_std_A"] < 1e-9
+
+
+def test_known_inplane_wave_gives_the_analytic_twist_spread(rigid_2p2):
+    amplitude = 0.02
+    atoms = rigid_2p2.copy()
+    mask, phase, g = _wave(atoms, 2)
+    direction = np.array([-g[1], g[0]]) / np.linalg.norm(g)          # ⟂ g: pure rotation, no dilation
+    positions = atoms.get_positions()
+    positions[mask, :2] += amplitude * np.sin(phase)[:, None] * direction
+    atoms.set_positions(positions)
+
+    row = _profile(atoms, layers=[1, 2])["layers"][1]
+    assert row["layer"] == 2
+    twist_std = np.degrees(np.pi * np.linalg.norm(g) * amplitude / np.sqrt(2))
+    # linear interpolation between metal sites (3.3 Å apart) and finite differences flatten
+    # the wave slightly, so the measured spread is a few % low
+    assert row["local_rotation_std_deg"] == pytest.approx(twist_std, rel=0.08)
+    assert row["inplane_displacement_rms_A"] == pytest.approx(amplitude / np.sqrt(2), rel=0.03)
+
+
+def test_depth_profile_is_none_without_the_twisted_interface(rigid_2p2):
+    maps = compute_all(rigid_2p2, GroundTruthConfig(grid_spacing_A=1.5, layers=[0, 1]))
+    assert maps.meta["summary"]["depth_profile"] is None

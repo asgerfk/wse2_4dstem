@@ -102,6 +102,35 @@ def groundtruth_overview(maps: "GroundTruthMaps", run: "Run") -> None:
     _close(fig, run.path("groundtruth.png"))
 
 
+def groundtruth_depth_profile(profile: dict, run: "Run") -> None:
+    """``groundtruth_depth.png``: modulation vs position from the twisted interface (layer units).
+
+    Left: local-twist spread per layer. Right: spacing spread per interface and vertical
+    displacement spread per layer. Log y axis (the modulation decays roughly geometrically),
+    dashed line at the twisted interface (position 0). `profile` is `depth_profile`'s output.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+
+    layers, interfaces = profile["layers"], profile["interfaces"]
+    fig, axes = figure(width_frac=1.0, aspect=0.4, ncols=2, squeeze=False)
+    left, right = axes[0]
+    left.plot([row["position"] for row in layers], [row["local_rotation_std_deg"] for row in layers],
+              "o-", markersize=4, linewidth=1.0)
+    left.set_ylabel("local twist spread (°)")
+    right.plot([row["position"] for row in interfaces], [row["spacing_std_A"] for row in interfaces],
+               "o-", markersize=4, linewidth=1.0, label="interlayer spacing (interface)")
+    right.plot([row["position"] for row in layers], [row["vertical_displacement_std_A"] for row in layers],
+               "s--", markersize=3, linewidth=0.8, label="vertical displacement (layer)")
+    right.set_ylabel("spread (Å)")
+    right.legend(fontsize=6)
+    for axis in (left, right):
+        axis.set_yscale("log", nonpositive="mask")
+        axis.axvline(0.0, color="k", linestyle="--", linewidth=0.8)
+        axis.set_xlabel("layers from twisted interface")
+    _close(fig, run.path("groundtruth_depth.png"))
+
+
 def forcefield_check(lattice: dict, curves: dict[str, dict], run: "Run") -> None:
     """Monolayer energy vs a, and the interlayer binding curves per stacking."""
     import matplotlib

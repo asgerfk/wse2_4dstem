@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from wse2_4dstem.cli import default_run_name, load_driver_config, parse_driver_args
 from wse2_4dstem.groundtruth.fields import GroundTruthConfig, compute_all, save_maps
-from wse2_4dstem.plotting.figures import groundtruth_overview
+from wse2_4dstem.plotting.figures import groundtruth_depth_profile, groundtruth_overview
 from wse2_4dstem.runs import start_run
 from wse2_4dstem.structures.io import read_structure
 
@@ -39,6 +39,18 @@ def main(argv: list[str] | None = None) -> None:
           f"max |dilation| = {summary['max_abs_dilation']:.2e}")
     for interface, (low, high) in zip(maps.meta["interfaces"], summary["interlayer_spacing_range_A"]):
         print(f"     interface {interface}-{interface + 1}: spacing {low:.3f}–{high:.3f} Å")
+    profile = summary["depth_profile"]
+    if profile:
+        print("     depth profile (position in layers from the twisted interface):")
+        rows = [(row["position"], f"layer {row['layer']}: twist std {row['local_rotation_std_deg']:.3f}°, "
+                                  f"u_z std {row['vertical_displacement_std_A']:.4f} Å")
+                for row in profile["layers"]]
+        rows += [(row["position"], f"interface {row['interface']}-{row['interface'] + 1}: "
+                                   f"spacing std {row['spacing_std_A']:.4f} Å")
+                 for row in profile["interfaces"]]
+        for position, text in sorted(rows):
+            print(f"     {position:+5.1f}  {text}")
+        groundtruth_depth_profile(profile, run)
     run.finish()
 
 

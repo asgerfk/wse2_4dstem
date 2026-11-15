@@ -199,6 +199,7 @@ def compute_all(atoms: Atoms, cfg: GroundTruthConfig) -> GroundTruthMaps:
         "interfaces": interfaces,
         "grid_spacing_A": cfg.grid_spacing_A,
         "sublattice": cfg.sublattice,
+        "cell_xy_A": np.asarray(atoms.cell)[:2, :2].tolist(),   # in-plane cell, to pick one period of the grid
         "structure_info": {key: value for key, value in atoms.info.items()},
         "summary": {
             "max_abs_local_rotation_deg": float(np.nanmax(np.abs(fields["local_rotation"]))),
@@ -209,7 +210,79 @@ def compute_all(atoms: Atoms, cfg: GroundTruthConfig) -> GroundTruthMaps:
             "twisted_interface": twisted_interface if twisted_interface in interfaces else None,
         },
     }
-    return GroundTruthMaps(x=grid[0], y=grid[1], fields=fields, units=units, meta=meta)
+    maps = GroundTruthMaps(x=grid[0], y=grid[1], fields=fields, units=units, meta=meta)
+    maps.meta["summary"]["depth_profile"] = depth_profile(maps)
+    return maps
+
+
+def _one_period(maps: GroundTruthMaps) -> np.ndarray:
+    """Grid points inside one copy of the cell. The grid is the cell's bounding box, so it
+    covers parts of the cell twice; statistics over all points would weight those parts double.
+    Maps saved before ``cell_xy_A`` existed fall back to the whole grid."""
+    x, y = np.meshgrid(maps.x, maps.y, indexing="xy")
+    if "cell_xy_A" not in maps.meta:
+        return np.ones_like(x, dtype=bool)
+    fractional = np.stack([x, y], axis=-1) @ np.linalg.inv(np.asarray(maps.meta["cell_xy_A"]))
+    return np.all((fractional >= 0.0) & (fractional < 1.0), axis=-1)
+
+
+def depth_profile(maps: GroundTruthMaps) -> dict | None:
+    """How strongly each layer and interface is modulated, against distance from the twisted
+    interface — the numbers behind "how far into the stack does the reconstruction reach".
+
+    Position is in layer units with 0 at the twisted interface t (between layers t and t+1,
+    t = n_bottom − 1): layer l sits at l − t − ½ and interface i at i − t, so the bottom block
+    is negative. For 2+2: layers at −1.5, −0.5, 0.5, 1.5 and interfaces at −1, 0, 1.
+
+    Per layer (metal sublattice):
+      local_rotation_std_deg        spread of the local-twist map
+      inplane_displacement_rms_A    RMS of |u_xy − ⟨u_xy⟩| (the layer's rigid shift removed)
+      vertical_displacement_std_A   spread of u_z (corrugation)
+    Per interface:
+      spacing_mean_A, spacing_std_A, spacing_range_A
+
+    Spreads are standard deviations over the finite grid points, not peak-to-peak, which
+    follows single interpolation outliers. Dilation is left out: in the 2° relaxations it is
+    at the interpolation noise floor (std ≈ 4e-4 in every layer, twisted or not).
+
+    Returns None if the twisted interface is not among the computed interfaces. Shape:
+        {"twisted_interface": t,
+         "layers":     [{"layer": l, "position": l − t − 0.5, "local_rotation_std_deg": ..., ...}, ...],
+         "interfaces": [{"interface": i, "position": i − t, "spacing_std_A": ..., ...}, ...]}
+    """
+    twisted = maps.meta["summary"].get("twisted_interface")
+    if twisted is None:
+        return None
+    inside = _one_period(maps)
+
+    def values(field: np.ndarray) -> np.ndarray:
+        return field[inside & np.isfinite(field)]
+
+    layers = []
+    for index, layer in enumerate(maps.meta["layers"]):
+        u = maps.fields["displacement"][index]
+        finite = inside & np.isfinite(u[0]) & np.isfinite(u[1])
+        inplane = u[:2][:, finite]
+        inplane = inplane - inplane.mean(axis=1, keepdims=True)
+        layers.append({
+            "layer": layer,
+            "position": layer - twisted - 0.5,
+            "local_rotation_std_deg": float(values(maps.fields["local_rotation"][index]).std()),
+            "inplane_displacement_rms_A": float(np.sqrt((inplane ** 2).sum(axis=0).mean())),
+            "vertical_displacement_std_A": float(values(u[2]).std()),
+        })
+
+    interfaces = []
+    for index, interface in enumerate(maps.meta["interfaces"]):
+        spacing = values(maps.fields["interlayer_spacing"][index])
+        interfaces.append({
+            "interface": interface,
+            "position": interface - twisted,
+            "spacing_mean_A": float(spacing.mean()),
+            "spacing_std_A": float(spacing.std()),
+            "spacing_range_A": [float(spacing.min()), float(spacing.max())],
+        })
+    return {"twisted_interface": twisted, "layers": layers, "interfaces": interfaces}
 
 
 def save_maps(maps: GroundTruthMaps, path: str | Path) -> Path:
