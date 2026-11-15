@@ -29,6 +29,10 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# importnb's pytest plugin (if installed) collects every file named on the command line a
+# second time as a "notebook", so `pytest tests/x.py` ran each test twice and broke test
+# modules that define dataclasses. The project has no notebook tests.
+addopts = "-p no:importnb"
 markers = [
     "slow: takes more than a few seconds (multislice etc.)",
     "lammps: needs a LAMMPS executable",
