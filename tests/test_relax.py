@@ -158,6 +158,93 @@ def test_read_relaxed_recovers_a_uniformly_strained_cell(tmp_path, forcefield):
     assert np.abs(offset[:, 2]).max() < 1e-8
 
 
+def test_wall_minimum_is_at_the_requested_gap_and_depth():
+    from wse2_4dstem.relax.protocols import J_PER_M2_TO_EV_PER_A2, SubstrateConfig, wall_parameters
+
+    assert J_PER_M2_TO_EV_PER_A2 == pytest.approx(1 / (1.602176634e-19 * 1e20), rel=1e-5)
+    a, substrate = 3.2889, SubstrateConfig(adhesion_J_per_m2=0.3, equilibrium_gap_A=3.2)
+    epsilon, sigma = wall_parameters(substrate, a)
+
+    def wall(z):                                               # LAMMPS wall/lj93, shifted to 0 at the cutoff
+        return epsilon * (2 / 15 * (sigma / z) ** 9 - (sigma / z) ** 3)
+
+    z = np.linspace(2.5, 6.0, 350_001)
+    energy = wall(z) - wall(substrate.cutoff_A)
+    assert z[np.argmin(energy)] == pytest.approx(3.2, abs=1e-4)
+    area_per_chalcogen = np.sqrt(3) / 2 * a ** 2
+    assert -energy.min() / area_per_chalcogen == pytest.approx(0.3 * J_PER_M2_TO_EV_PER_A2, rel=1e-6)
+
+
+def _present(forcefield):
+    """The test force field pointed at a file that exists, so only file generation is tested."""
+    return dataclasses.replace(
+        forcefield,
+        intralayer=dataclasses.replace(forcefield.intralayer, params_file="params/README.md"),
+        interlayer=dataclasses.replace(forcefield.interlayer, params_file="params/README.md"))
+
+
+def test_substrate_puts_a_wall_under_the_bottom_chalcogens_only(tmp_path, atoms, forcefield):
+    from wse2_4dstem.relax.protocols import SubstrateConfig
+
+    plain = write_inputs(atoms, _present(forcefield), RelaxProtocol(), tmp_path / "plain")
+    script = plain.input_file.read_text(encoding="utf-8")
+    assert "wall/lj93" not in script and "boundary        p p p" in script
+
+    substrate = SubstrateConfig(adhesion_J_per_m2=0.2, equilibrium_gap_A=3.0)
+    files = write_inputs(atoms, _present(forcefield), RelaxProtocol(substrate=substrate), tmp_path / "wall")
+    script = files.input_file.read_text(encoding="utf-8")
+    assert "boundary        p p f" in script
+
+    expected = sorted(t for t, (layer, sublayer, _) in files.table.labels.items() if layer == 0 and sublayer == 0)
+    group = next(line for line in script.splitlines() if line.startswith("group"))
+    assert sorted(int(t) for t in group.split()[3:]) == expected
+    wall = next(line for line in script.splitlines() if "wall/lj93" in line).split()
+    # fix substrate substrate_contact wall/lj93 zlo <z> <epsilon> <sigma> <cutoff> units box
+    assert wall[2] == "substrate_contact" and wall[4] == "zlo" and wall[-2:] == ["units", "box"]
+
+    # the wall sits one gap below the bottom chalcogens as they are written in the data file
+    body = files.data_file.read_text(encoding="utf-8").split("Atoms  # full")[1].strip().splitlines()
+    z = [float(line.split()[6]) for line in body if int(line.split()[2]) in expected]
+    assert float(wall[5]) == pytest.approx(np.mean(z) - 3.0, abs=1e-5)
+    assert "fix_modify      substrate energy yes" in script
+
+
+def test_substrate_config_loads_and_overrides():
+    from wse2_4dstem.cli import load_driver_config, parse_driver_args
+    from wse2_4dstem.relax.lammps import RelaxConfig
+
+    def load(*overrides):
+        argv = ["relax/substrate.yaml"] + [arg for o in overrides for arg in ("--set", o)]
+        return load_driver_config(parse_driver_args("test", argv), RelaxConfig)
+
+    assert load().protocol.substrate.adhesion_J_per_m2 == 0.2
+    assert load("protocol.substrate.adhesion_J_per_m2=0.4").protocol.substrate.adhesion_J_per_m2 == 0.4
+    with pytest.raises(KeyError, match="adhesion"):
+        load("protocol.substrate.adhesion=0.4")
+
+
+@pytest.mark.lammps
+def test_rigid_monolayer_on_the_wall_has_the_requested_adhesion(tmp_path):
+    """LAMMPS single points of a monolayer at the wall minimum, with and without the
+    substrate: the energy difference per area is −adhesion (independent check of the
+    calibration through LAMMPS's own wall implementation, including its cutoff shift)."""
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.relax.lammps import run_lammps
+    from wse2_4dstem.relax.protocols import J_PER_M2_TO_EV_PER_A2, SubstrateConfig
+    from wse2_4dstem.relax.validation import monolayer
+    from wse2_4dstem.sites import current_site
+
+    ff = load_forcefield("swmod_ilp_wse2")
+    layer = monolayer(load_material("wse2"), ff.lattice_constant_A)
+    energies = {}
+    for name, substrate in (("free", None), ("wall", SubstrateConfig(adhesion_J_per_m2=0.25))):
+        protocol = RelaxProtocol(min_styles=["cg"], maxiter=0, maxeval=0, substrate=substrate)
+        files = write_inputs(layer, ff, protocol, tmp_path / name)
+        energies[name] = run_lammps(files, current_site())["final_energy_eV"]
+    area = np.linalg.det(np.asarray(layer.cell)[:2, :2])
+    assert energies["wall"] - energies["free"] == pytest.approx(-0.25 * J_PER_M2_TO_EV_PER_A2 * area, rel=1e-4)
+
+
 def test_data_file_has_types_molecule_ids_and_triclinic_cell(tmp_path, forcefield):
     twisted = build_twisted_stack(TwistedStackConfig(theta_deg=5.0, n_bottom=1, n_top=1))
     table = assign_types(twisted, forcefield)

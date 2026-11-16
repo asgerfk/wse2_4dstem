@@ -20,9 +20,9 @@ from ase.calculators.lammps import Prism, convert
 
 from wse2_4dstem.relax.forcefields import (ForceField, TypeTable, assign_types, check_params_files,
                                            load_forcefield, pair_commands)
-from wse2_4dstem.relax.protocols import RelaxProtocol, input_script
+from wse2_4dstem.relax.protocols import RelaxProtocol, SubstrateConfig, input_script, substrate_lines
 from wse2_4dstem.sites import Site
-from wse2_4dstem.structures import LAYER, POSITIONS_RIGID, UID
+from wse2_4dstem.structures import LAYER, POSITIONS_RIGID, SUBLAYER, UID
 from wse2_4dstem.structures.io import validate_structure
 
 
@@ -132,12 +132,23 @@ def write_inputs(atoms: Atoms, ff: ForceField, protocol: RelaxProtocol, workdir:
         table=table,
     )
     write_data_file(atoms, table, files.data_file, atom_style=ff.atom_style)
+    extra = substrate_commands(atoms, table, protocol.substrate) if protocol.substrate else []
     files.input_file.write_text(
         input_script(protocol, pair_commands(ff, table), files.data_file.name, files.dump_file.name,
-                     units=ff.units, atom_style=ff.atom_style),
+                     units=ff.units, atom_style=ff.atom_style, extra_lines=extra),
         encoding="utf-8",
     )
     return files
+
+
+def substrate_commands(atoms: Atoms, table: TypeTable, substrate: SubstrateConfig) -> list[str]:
+    """Wall lines for the bottom chalcogen plane (layer 0, sublayer 0), at the height those
+    atoms have in the data file (LAMMPS coordinates)."""
+    contact_types = [t for t, (layer, sublayer, _) in sorted(table.labels.items())
+                     if layer == 0 and sublayer == 0]
+    mask = (np.asarray(atoms.arrays[LAYER]) == 0) & (np.asarray(atoms.arrays[SUBLAYER]) == 0)
+    z = Prism(np.asarray(atoms.get_cell())).vector_to_lammps(atoms.get_positions(), wrap=True)[mask, 2]
+    return substrate_lines(substrate, contact_types, float(z.mean()), float(atoms.info["a_used"]))
 
 
 PACKAGE_OF_STYLE = {          # only used to name the package to enable in the error message

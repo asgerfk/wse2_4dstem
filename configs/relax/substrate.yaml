@@ -1,0 +1,9 @@
+# Same as default, with the flake lying on a flat membrane (SiNx TEM window) modelled as a 9-3
+# wall under the bottom chalcogens. Sweep the adhesion with --set protocol.substrate.adhesion_J_per_m2=...
+# (≈0.1 contaminated … 0.4 J/m² clean contact; the force field's own WSe2-WSe2 binding is ≈0.21).
+extends: relax/default.yaml
+protocol:
+  substrate:
+    adhesion_J_per_m2: 0.2
+    equilibrium_gap_A: 3.0
+    cutoff_A: 10.0

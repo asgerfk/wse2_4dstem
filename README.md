@@ -5,8 +5,11 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 > **Status:** structure building, 4D-STEM, the tilt series and the ground-truth fields all run
 > (`pytest` covers them). The force-field check (02) has run on the DTU HPC with the default
 > force field (`swmod_ilp_wse2`: sw/mod + ilp/tmd) and is compared against RPA/DFT reference
-> data. The relaxation (2b) is written and its LAMMPS test exists, but it has not been run on
-> a real twisted cell yet. GPU jobs are configured but untested. `CLAUDE.md` has the
+> data. Relaxation (2b) and ground truth (2c) have run on the HPC for a reconstruction series
+> (`submission/reconstruction_series.sh`: 1+1 at 0.5–3°, N+N at 1° for N ≤ 6, both interfaces).
+> Relaxation can also free the in-plane cell (`protocol.fix_inplane_cell: false`) and put the
+> flake on a SiNₓ membrane (`relax/substrate.yaml`, a calibrated 9-3 wall); both are tested
+> but not yet run on the HPC. GPU jobs are configured but untested. `CLAUDE.md` has the
 > conventions and the physics notes.
 
 ## Tasks
@@ -17,7 +20,7 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 | 1b | `scripts/01b_fourdstem_basic.py` | 4D-STEM of single-orientation WSe₂ (monolayer, 2H stacks), small and large α |
 | 2a | `scripts/02a_build_twisted.py` | Twisted stack: N_bottom + N_top layers, twist θ, `parallel`/`antiparallel` interface |
 | 2  | `scripts/02_forcefield_check.py` | Force-field validation: lattice constant; interlayer distance, stacking energy and binding energy per stacking vs RPA (spread over DFT-D2, vdW-DF, PBEsol; He et al., PRB 89, 075409) |
-| 2b | `scripts/02b_relax.py` | Relax a twisted stack with LAMMPS (HPC) |
+| 2b | `scripts/02b_relax.py` | Relax a twisted stack with LAMMPS (HPC); records the in-plane stress; optional free cell and substrate wall |
 | 2c | `scripts/02c_groundtruth.py` | Ground-truth maps: interlayer spacing, local twist, dilation, stacking |
 | 3a | `scripts/03a_tilt_series.py` | Tilt-series diffraction + kinematic layer-count fit (port of the BSc hBN pipeline) |
 | 3b | `scripts/03b_tilt_rotated_check.py` | Beam-tilt approximation vs a rotated flake |
