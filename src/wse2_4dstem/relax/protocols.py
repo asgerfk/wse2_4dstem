@@ -20,7 +20,9 @@ class RelaxProtocol:
     ftol_eV_per_A: float = 1e-4
     maxiter: int = 100_000
     maxeval: int = 1_000_000
-    fix_inplane_cell: bool = True      # commensurate cell is set by the FF lattice constant; don't relax it
+    fix_inplane_cell: bool = True      # True: keep the cell set by the FF lattice constant. False: after
+                                       # the minimisations above, relax x, y and the xy tilt to zero
+                                       # in-plane stress (fix box/relax), then minimise again at that cell
     boundary: str = "p p p"            # periodic in z too, with enough vacuum that layers never interact across it
     anneal: AnnealConfig | None = None
     dump_every: int = 0                # 0 → write only the final structure (keeps files small)
@@ -45,7 +47,8 @@ def input_script(protocol: RelaxProtocol, pair_lines: list[str], data_file: str,
         "neighbor        2.0 bin",
         "neigh_modify    every 1 delay 0 check yes",
         "thermo          100",
-        "thermo_style    custom step temp pe etotal fmax fnorm",
+        "thermo_style    custom step temp pe etotal fmax fnorm pxx pyy pxy lx ly xy",
+        "thermo_modify   flush yes",                  # log readable while a long job runs
         "",
     ]
 
@@ -63,19 +66,35 @@ def input_script(protocol: RelaxProtocol, pair_lines: list[str], data_file: str,
     if protocol.dump_every:
         lines.append(f"dump            traj all custom {protocol.dump_every} traj.lammpstrj id type x y z")
 
+    minimize = (f"minimize        {protocol.etol} {protocol.ftol_eV_per_A} "
+                f"{protocol.maxiter} {protocol.maxeval}")
     for style in protocol.min_styles:
+        lines += [f"min_style       {style}", minimize]
+
+    if not protocol.fix_inplane_cell:
+        # z keeps its vacuum; box/relax needs a line-search minimiser (cg), not fire. The cell
+        # stage stops on an energy change of 1e-12 (relative) too: its force norm includes the
+        # cell's own "force", which can creep down for a very long time
         lines += [
-            f"min_style       {style}",
-            f"minimize        {protocol.etol} {protocol.ftol_eV_per_A} "
-            f"{protocol.maxiter} {protocol.maxeval}",
+            "",
+            "fix             cellrelax all box/relax x 0.0 y 0.0 xy 0.0 couple none vmax 0.001 nreset 100",
+            "min_style       cg",
+            f"minimize        1e-12 {protocol.ftol_eV_per_A} {protocol.maxiter} {protocol.maxeval}",
+            "unfix           cellrelax",
+            minimize,
         ]
 
     lines += [
         "",
         "variable        efinal equal pe",
         "variable        fmaxfinal equal fmax",
+        "variable        pxxfinal equal pxx",
+        "variable        pyyfinal equal pyy",
+        "variable        pxyfinal equal pxy",
+        "variable        lzfinal equal lz",
         'print           "FINAL_ENERGY ${efinal}"',
         'print           "FINAL_FMAX ${fmaxfinal}"',
+        'print           "FINAL_STRESS ${pxxfinal} ${pyyfinal} ${pxyfinal} ${lzfinal}"',
         f"write_dump      all custom {dump_file} id type x y z modify sort id",
     ]
     return "\n".join(lines) + "\n"

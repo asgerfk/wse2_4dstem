@@ -86,6 +86,78 @@ def test_input_script_contains_minimisation_sequence():
     assert "atom_style      full" in script
 
 
+def test_cell_relaxation_only_when_asked_and_stress_always_printed():
+    fixed = input_script(RelaxProtocol(), ["pair_style none"], "structure.data", "relaxed.dump")
+    assert "box/relax" not in fixed
+    assert 'print           "FINAL_STRESS ${pxxfinal} ${pyyfinal} ${pxyfinal} ${lzfinal}"' in fixed
+
+    free = input_script(RelaxProtocol(fix_inplane_cell=False), ["pair_style none"],
+                        "structure.data", "relaxed.dump")
+    relax_at = free.index("box/relax x 0.0 y 0.0 xy 0.0")
+    assert " z " not in free[relax_at:free.index("\n", relax_at)]          # vacuum direction stays fixed
+    after = free[relax_at:]
+    assert after.index("unfix           cellrelax") < after.rindex("minimize")   # re-minimised at the final cell
+    assert free.count("minimize") == 4                                     # fire, cg, with box/relax, after
+
+
+def test_final_values_convert_pressure_to_sheet_stress():
+    from wse2_4dstem.relax.lammps import parse_final_values
+
+    log = "\n".join([
+        'print           "FINAL_STRESS ${pxxfinal} ${pyyfinal} ${pxyfinal} ${lzfinal}"',   # echoed command
+        "FINAL_ENERGY -123.5",
+        "FINAL_FMAX 2e-05",
+        "FINAL_STRESS -1000 -2000 0 50",
+        "Total wall time: 0:00:01",
+    ])
+    values = parse_final_values(log)
+    assert values["final_energy_eV"] == -123.5 and values["final_fmax_eV_per_A"] == 2e-05
+    # σ = −p·Lz: 1000 bar × 50 Å = 1e8 Pa × 5e-9 m = 0.5 N/m, tension-positive
+    assert values["inplane_stress_N_per_m"] == pytest.approx([0.5, 1.0, 0.0])
+    assert parse_final_values("no final lines")["inplane_stress_N_per_m"] is None
+
+
+def test_read_relaxed_recovers_a_uniformly_strained_cell(tmp_path, forcefield):
+    """A dump of the rigid structure stretched 1 % in-plane, with a shifted box origin and
+    shuffled ids: the cell comes back stretched and the displacement from the (mapped) rigid
+    reference is zero."""
+    from ase.calculators.lammps import Prism
+
+    from wse2_4dstem.relax.lammps import LammpsFiles, read_relaxed
+    from wse2_4dstem.structures import POSITIONS_RIGID
+    from wse2_4dstem.structures.twisted import minimum_image_xy
+
+    rigid = build_twisted_stack(TwistedStackConfig(theta_deg=5.0, n_bottom=1, n_top=1))
+    strained = rigid.copy()
+    cell = np.array(rigid.cell)
+    cell[:2] *= 1.01
+    strained.set_cell(cell, scale_atoms=True)
+
+    prism = Prism(np.asarray(strained.cell))
+    (lx, ly, lz), (xy, xz, yz) = prism.get_lammps_prism()[:3], prism.get_lammps_prism()[3:]
+    origin = np.array([1.5, -2.0, 0.5])
+    positions = prism.vector_to_lammps(strained.get_positions(), wrap=True) + origin
+    ids = np.arange(1, len(strained) + 1)[::-1]
+    lines = ["ITEM: TIMESTEP", "0", "ITEM: NUMBER OF ATOMS", str(len(strained)),
+             "ITEM: BOX BOUNDS xy xz yz pp pp pp",
+             f"{origin[0] + min(0, xy, xz, xy + xz)} {origin[0] + lx + max(0, xy, xz, xy + xz)} {xy}",
+             f"{origin[1] + min(0, yz)} {origin[1] + ly + max(0, yz)} {xz}",
+             f"{origin[2]} {origin[2] + lz} {yz}",
+             "ITEM: ATOMS id type x y z",
+             *[f"{i} 1 {x} {y} {z}" for i, (x, y, z) in zip(ids, positions[ids - 1])]]
+    dump = tmp_path / "relaxed.dump"
+    dump.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    files = LammpsFiles(workdir=tmp_path, data_file=tmp_path / "x", input_file=tmp_path / "y",
+                        dump_file=dump, table=None)
+
+    relaxed = read_relaxed(files, rigid, forcefield)
+    assert np.allclose(np.asarray(relaxed.cell), np.asarray(strained.cell), atol=1e-8)
+    assert relaxed.info["inplane_area_strain"] == pytest.approx(1.01 ** 2 - 1, rel=1e-9)
+    offset = relaxed.get_positions() - relaxed.arrays[POSITIONS_RIGID]
+    assert np.abs(minimum_image_xy(offset[:, :2], np.asarray(relaxed.cell))).max() < 1e-8
+    assert np.abs(offset[:, 2]).max() < 1e-8
+
+
 def test_data_file_has_types_molecule_ids_and_triclinic_cell(tmp_path, forcefield):
     twisted = build_twisted_stack(TwistedStackConfig(theta_deg=5.0, n_bottom=1, n_top=1))
     table = assign_types(twisted, forcefield)

@@ -26,6 +26,9 @@ from wse2_4dstem.structures import LAYER, POSITIONS_RIGID, UID
 from wse2_4dstem.structures.io import validate_structure
 
 
+BAR_TO_PA = 1.0e5
+
+
 def split_command(command: str) -> list[str]:
     """Split a shell-style command, keeping quoted paths that contain spaces together.
 
@@ -203,10 +206,48 @@ def run_lammps(files: LammpsFiles, site: Site, n_procs: int | None = None) -> di
         raise RuntimeError(f"LAMMPS failed (exit {result.returncode}):\n{tail}")
 
     output = result.stdout + (log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
-    def _value(key: str) -> float | None:
-        match = re.search(rf"{key}\s+(-?[\d.eE+-]+)", output)
-        return float(match.group(1)) if match else None
-    return {"final_energy_eV": _value("FINAL_ENERGY"), "final_fmax_eV_per_A": _value("FINAL_FMAX")}
+    return parse_final_values(output)
+
+
+def parse_final_values(output: str) -> dict:
+    """FINAL_* lines printed by the input script → energy, max force and in-plane stress.
+
+    LAMMPS reports pressure per volume (bar) including the vacuum; times Lz that is the sheet's
+    2D stress. Stress is tension-positive (σ = −p), in N/m: [σ_xx, σ_yy, σ_xy].
+    """
+    def _numbers(key: str) -> list[float] | None:
+        match = re.search(rf"{key}((?:[ \t]+-?[\d.eE+-]+)+)", output)     # numbers on the same line
+        return [float(value) for value in match.group(1).split()] if match else None
+
+    energy, fmax, stress = _numbers("FINAL_ENERGY"), _numbers("FINAL_FMAX"), _numbers("FINAL_STRESS")
+    inplane_stress = None
+    if stress:
+        *pressure_bar, lz_A = stress
+        inplane_stress = [-p * BAR_TO_PA * lz_A * 1e-10 for p in pressure_bar]
+    return {"final_energy_eV": energy[0] if energy else None,
+            "final_fmax_eV_per_A": fmax[0] if fmax else None,
+            "inplane_stress_N_per_m": inplane_stress}
+
+
+def dump_cell(lines: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """(cell rows a, b, c in LAMMPS coordinates, origin xlo/ylo/zlo) from a dump's BOX BOUNDS block.
+
+    Triclinic dumps store the bounding box plus the tilt factors; the real box edges follow
+    from https://docs.lammps.org/Howto_triclinic.html.
+    """
+    index = next(i for i, line in enumerate(lines) if line.startswith("ITEM: BOX BOUNDS"))
+    rows = [[float(value) for value in lines[index + k].split()] for k in (1, 2, 3)]
+    if "xy" in lines[index]:
+        (xlo_bound, xhi_bound, xy), (ylo_bound, yhi_bound, xz), (zlo, zhi, yz) = rows
+    else:
+        (xlo_bound, xhi_bound), (ylo_bound, yhi_bound), (zlo, zhi) = rows
+        xy = xz = yz = 0.0
+    xlo = xlo_bound - min(0.0, xy, xz, xy + xz)
+    xhi = xhi_bound - max(0.0, xy, xz, xy + xz)
+    ylo = ylo_bound - min(0.0, yz)
+    yhi = yhi_bound - max(0.0, yz)
+    cell = np.array([[xhi - xlo, 0.0, 0.0], [xy, yhi - ylo, 0.0], [xz, yz, zhi - zlo]])
+    return cell, np.array([xlo, ylo, zlo])
 
 
 def read_relaxed(files: LammpsFiles, original: Atoms, ff: ForceField) -> Atoms:
@@ -220,14 +261,22 @@ def read_relaxed(files: LammpsFiles, original: Atoms, ff: ForceField) -> Atoms:
     ids = rows[:, columns.index("id")].astype(int)
     positions = rows[:, [columns.index("x"), columns.index("y"), columns.index("z")]]
     order = np.argsort(ids)                       # dump ids follow the data file order (1-based)
-    positions = positions[order]
+    lammps_cell, origin = dump_cell(text)
+    positions = positions[order] - origin         # box/relax dilates about the box centre, moving the origin
 
-    prism = Prism(original.get_cell())
+    # the cell LAMMPS ended with: unchanged unless fix_inplane_cell is false
+    prism = Prism(np.asarray(original.get_cell()))
+    cell = prism.update_cell(lammps_cell)
     positions = prism.vector_to_ase(positions, wrap=True)
+    deformation = np.linalg.solve(np.asarray(original.get_cell()), cell)    # old cell @ deformation = new cell
 
     relaxed = original.copy()
+    relaxed.set_cell(cell, scale_atoms=False)
     relaxed.set_positions(positions)
-    relaxed.set_array(POSITIONS_RIGID, np.asarray(original.arrays[POSITIONS_RIGID]).copy())
+    # rigid reference mapped into the final cell, so u = r − r_rigid holds no uniform strain;
+    # the uniform part is recorded as the change in cell area
+    relaxed.set_array(POSITIONS_RIGID, np.asarray(original.arrays[POSITIONS_RIGID]) @ deformation)
+    relaxed.info["inplane_area_strain"] = float(np.linalg.det(deformation[:2, :2]) - 1.0)
     relaxed.set_array(UID, np.asarray(original.arrays[UID]).copy())
     relaxed.info.update(original.info)
     relaxed.info["relaxed"] = True
@@ -249,4 +298,9 @@ def relax(atoms: Atoms, cfg: RelaxConfig, site: Site, workdir: Path) -> Atoms:
     relaxed = read_relaxed(files, atoms, ff)
     relaxed.info["final_energy_eV"] = result["final_energy_eV"]
     relaxed.info["final_fmax_eV_per_A"] = result["final_fmax_eV_per_A"]
+    if result["inplane_stress_N_per_m"] is not None:
+        sxx, syy, sxy = result["inplane_stress_N_per_m"]
+        relaxed.info.update(stress_xx_N_per_m=sxx, stress_yy_N_per_m=syy, stress_xy_N_per_m=sxy)
+        print(f"[2b] in-plane stress (tension +): xx {sxx:+.4f}, yy {syy:+.4f}, xy {sxy:+.4f} N/m; "
+              f"cell area strain {relaxed.info['inplane_area_strain']:+.2e}")
     return relaxed

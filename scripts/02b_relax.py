@@ -39,6 +39,9 @@ def main(argv: list[str] | None = None) -> None:
         "forcefield": relaxed.info["forcefield"],
         "final_energy_eV": relaxed.info.get("final_energy_eV"),
         "final_fmax_eV_per_A": relaxed.info.get("final_fmax_eV_per_A"),
+        "inplane_stress_N_per_m": [relaxed.info.get(f"stress_{c}_N_per_m") for c in ("xx", "yy", "xy")],
+        "inplane_area_strain": relaxed.info.get("inplane_area_strain"),
+        "fix_inplane_cell": cfg.protocol.fix_inplane_cell,
         "max_displacement_A": float(abs(displacement).max()),
     })
     run.finish()
