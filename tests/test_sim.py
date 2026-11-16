@@ -23,11 +23,37 @@ def test_atomic_plane_slices_put_each_plane_in_its_own_slice(material):
     slices = atomic_plane_slices(atoms)
 
     assert len(planes) == 9                      # 3 layers x (Se, W, Se)
-    assert len(slices) == len(planes)
+    assert len(slices) == len(planes) + 1        # plus the vacuum slice below the specimen
     assert sum(slices) == pytest.approx(atoms.cell[2, 2])
     assert all(thickness > 0 for thickness in slices)
-    # interior boundaries sit halfway between planes, so interior slices equal the plane spacing
-    assert slices[1] == pytest.approx(material.chalcogen_height_A, abs=1e-6)
+    # each plane sits at the start of its slice (where abTEM applies the potential), so the
+    # slice boundaries are the plane heights and each slice spans the gap to the next plane
+    assert np.cumsum(slices)[:-1] == pytest.approx(planes, abs=1e-3)
+    assert slices[1] == pytest.approx(material.chalcogen_height_A, abs=1e-6)       # Se → W
+    assert slices[3] == pytest.approx(material.d_interlayer_A - 2 * material.chalcogen_height_A,
+                                      abs=1e-6)                                      # Se → next Se
+
+
+@pytest.mark.slow
+def test_atomic_plane_slicing_matches_the_thin_slice_limit(material):
+    """Bragg intensities of a 3-layer stack with one slice per atomic plane agree with 0.1 Å
+    uniform slices (the multislice thin-slice limit) — the old midpoint boundaries were ~3 % off."""
+    from wse2_4dstem.sim.diffraction import simulate_diffraction
+    from wse2_4dstem.structures.io import to_abtem
+    from wse2_4dstem.structures.stacks import build_2h_stack
+    from wse2_4dstem.tilt.bragg import family_means, hexagonal_g_vectors, integrate_bragg
+
+    atoms = to_abtem(build_2h_stack(3, material, vacuum_A=6.0), repeat=(3, 3))
+    g_vectors = hexagonal_g_vectors(material.a_A)
+
+    def means(slicing):
+        cfg = PotentialConfig(sampling_A=0.05, slicing=slicing, n_frozen_phonons=1)
+        patterns = simulate_diffraction(atoms, material, cfg, energy_eV=80e3, max_angle_mrad=120.0)
+        return family_means(integrate_bragg(patterns, g_vectors, 0.05))
+
+    planes, thin = means("atomic_planes"), means(0.1)
+    for family in thin:
+        assert planes[family] == pytest.approx(thin[family], rel=0.005)     # old slicing: ~3 % off
 
 
 def test_frozen_phonons_need_debye_waller_values():

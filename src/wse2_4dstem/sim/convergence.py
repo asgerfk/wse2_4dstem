@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 class ConvergenceSweeps:
     sampling_A: list[float] = field(default_factory=lambda: [0.10, 0.07, 0.05, 0.035, 0.025])
     n_frozen_phonons: list[int] = field(default_factory=lambda: [1, 2, 4, 8, 16])
-    slicing: list[str | float] = field(default_factory=lambda: [6.48, 3.24, 1.62, 0.81, "atomic_planes"])
+    slicing: list[str | float] = field(default_factory=lambda: [6.48, 3.24, 1.62, "atomic_planes", 1.0, 0.5, 0.25, 0.1])
 
 
 @dataclass

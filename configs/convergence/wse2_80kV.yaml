@@ -8,8 +8,10 @@ potential:                       # baseline values held fixed while another para
 sweeps:
   sampling_A: [0.10, 0.07, 0.05, 0.035, 0.025]
   n_frozen_phonons: [1, 2, 4, 8, 16]
-  slicing: [6.48, 3.24, 1.62, 1.0, 0.81, 0.5, atomic_planes]   # Å per slice, or one slice per atomic plane;
-                                                               # 1.0 is the moiré 4D-STEM default (rippled layers)
+  # Å per slice, or one slice per atomic plane. Ordered coarse → fine; the last entry (thin-slice
+  # limit) is the reference. atomic_planes costs about as much as 1.6 Å slices, so it sits there;
+  # 1.0/0.5/0.25 show what uniform slicing (moiré 4D-STEM, rippled layers) costs in accuracy.
+  slicing: [6.48, 3.24, 1.62, atomic_planes, 1.0, 0.5, 0.25, 0.1]
 n_layers_slicing_sweep: 5
 lateral_repeat: 5
 tolerance: 0.02
