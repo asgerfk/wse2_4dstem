@@ -62,9 +62,10 @@ def atomic_plane_slices(atoms: Atoms, *, merge_tol_A: float = 0.3) -> tuple[floa
     return tuple(float(value) for value in thicknesses)
 
 
-def build_potential(atoms: Atoms, cfg: PotentialConfig, material: Material) -> "abtem.Potential":
-    """abtem.Potential on `atoms`, wrapped in FrozenPhonons (sigmas from ``material.dw_sigmas_A``)
-    when ``n_frozen_phonons > 1``."""
+def build_potential(atoms: Atoms, cfg: PotentialConfig, material: Material,
+                    extra_sigmas: dict[str, float] | None = None) -> "abtem.Potential":
+    """abtem.Potential on `atoms`, wrapped in FrozenPhonons (sigmas from ``material.dw_sigmas_A``,
+    plus `extra_sigmas` for other elements, e.g. a membrane) when ``n_frozen_phonons > 1``."""
     import abtem
 
     if cfg.slicing == "atomic_planes":
@@ -77,7 +78,7 @@ def build_potential(atoms: Atoms, cfg: PotentialConfig, material: Material) -> "
         ensemble = abtem.FrozenPhonons(
             atoms,
             num_configs=int(cfg.n_frozen_phonons),
-            sigmas=material.sigmas(),
+            sigmas={**material.sigmas(), **(extra_sigmas or {})},
             seed=int(cfg.seed),
             ensemble_mean=True,
         )

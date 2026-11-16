@@ -86,14 +86,17 @@ def scan_region(atoms: Atoms, cfg: FourDSTEMConfig) -> tuple[tuple[float, float]
         start, end = np.asarray(cfg.scan.start_A, float), np.asarray(cfg.scan.end_A, float)
     else:
         raise ValueError(f"unknown scan.region {cfg.scan.region!r} (use 'unit_cell' or 'custom')")
+    return tuple(start), tuple(end), scan_gpts(start, end, cfg.scan)
 
-    if cfg.scan.gpts is not None:
-        gpts = tuple(int(value) for value in cfg.scan.gpts)
-    elif cfg.scan.step_A:
-        gpts = tuple(max(1, int(math.ceil(length / cfg.scan.step_A))) for length in (end - start))
-    else:
-        raise ValueError("scan needs either gpts or step_A")
-    return tuple(start), tuple(end), gpts
+
+def scan_gpts(start, end, scan: ScanConfig) -> tuple[int, int]:
+    """Probe positions per axis: ``scan.gpts`` if given, else the region length / ``step_A``."""
+    if scan.gpts is not None:
+        return tuple(int(value) for value in scan.gpts)
+    if scan.step_A:
+        return tuple(max(1, int(math.ceil(length / scan.step_A)))
+                     for length in np.asarray(end, float) - np.asarray(start, float))
+    raise ValueError("scan needs either gpts or step_A")
 
 
 def pattern_shape(atoms: Atoms, cfg: FourDSTEMConfig) -> tuple[int, int]:
@@ -122,14 +125,21 @@ def _aberrations(cfg: FourDSTEMConfig) -> dict[str, float]:
 
 
 def run_scan(atoms: Atoms, cfg: FourDSTEMConfig, run: "Run" | None = None) -> "DiffractionPatterns":
+    """4D scan of a stack built from ``cfg.structure`` over `scan_region` (see `simulate_scan`)."""
+    return simulate_scan(atoms, load_material(cfg.structure.material), cfg, *scan_region(atoms, cfg), run=run)
+
+
+def simulate_scan(atoms: Atoms, material, cfg, start, end, gpts, *, run: "Run" | None = None,
+                  extra_sigmas: dict[str, float] | None = None) -> "DiffractionPatterns":
     """Build potential (+ S-matrix for PRISM), probe, GridScan and PixelatedDetector
     (``max_angle=cfg.detector.max_angle_mrad``); compute; average frozen phonons (`.mean(0)`,
-    see CLAUDE.md); save zarr in the run dir; return the 4D DiffractionPatterns."""
+    see CLAUDE.md); save zarr in the run dir; return the 4D DiffractionPatterns.
+
+    `cfg` is any config with energy_eV, potential, probe, detector, method and
+    prism_interpolation (FourDSTEMConfig or moire.MoireFourDSTEMConfig)."""
     import abtem
 
-    material = load_material(cfg.structure.material)
-    potential = build_potential(atoms, cfg.potential, material)
-    start, end, gpts = scan_region(atoms, cfg)
+    potential = build_potential(atoms, cfg.potential, material, extra_sigmas)
     scan = abtem.GridScan(start=start, end=end, gpts=gpts)
     detector = abtem.PixelatedDetector(max_angle=float(cfg.detector.max_angle_mrad))
     aberrations = _aberrations(cfg)

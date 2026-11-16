@@ -24,6 +24,7 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 | 2c | `scripts/02c_groundtruth.py` | Ground-truth maps: interlayer spacing, local twist, dilation, stacking |
 | 3a | `scripts/03a_tilt_series.py` | Tilt-series diffraction + kinematic layer-count fit (port of the BSc hBN pipeline) |
 | 3b | `scripts/03b_tilt_rotated_check.py` | Beam-tilt approximation vs a rotated flake |
+| 4a | `scripts/04a_fourdstem_moire.py` | 4D-STEM of a relaxed moiré cell (exact orthogonal cell, optional amorphous SiNₓ membrane, size guard) |
 | –  | `scripts/submit.py` | Render (and optionally submit) an LSF job for any driver on the DTU HPC |
 
 Every driver runs the same way:

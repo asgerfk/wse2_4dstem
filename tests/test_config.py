@@ -15,6 +15,7 @@ from wse2_4dstem.relax.lammps import RelaxConfig
 from wse2_4dstem.relax.validation import ForceFieldCheckConfig
 from wse2_4dstem.sim.convergence import ConvergenceConfig
 from wse2_4dstem.sim.fourdstem import FourDSTEMConfig
+from wse2_4dstem.sim.moire import MoireFourDSTEMConfig
 from wse2_4dstem.sites import Site, list_sites, load_site
 from wse2_4dstem.structures.twisted import TwistedStackConfig
 from wse2_4dstem.tilt.series import RotatedCheckConfig, TiltSeriesConfig
@@ -22,6 +23,7 @@ from wse2_4dstem.tilt.series import RotatedCheckConfig, TiltSeriesConfig
 GROUP_CLASSES = {
     "convergence": ConvergenceConfig,
     "fourdstem": FourDSTEMConfig,
+    "fourdstem_moire": MoireFourDSTEMConfig,
     "twisted": TwistedStackConfig,
     "relax": RelaxConfig,
     "groundtruth": GroundTruthConfig,

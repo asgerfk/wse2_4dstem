@@ -1,0 +1,24 @@
+# → wse2_4dstem.sim.moire.MoireFourDSTEMConfig (scripts/04a_fourdstem_moire.py)
+# Strain/twist-mapping regime on a relaxed moiré cell: non-overlapping disks, PRISM, coarse scan
+# over one moiré period. Microscope settings are PLACEHOLDERS until confirmed with the supervisor
+# (beam voltage, convergence angle, scan step, detector size). Set the input with
+#   --set structure=<path to a 02b relaxed.extxyz>
+extends: production/wse2_80kV.yaml
+structure: ""
+probe:
+  semiangle_mrad: 1.5            # TODO(4a): experimental convergence angle
+  defocus_A: 0.0
+scan:
+  region: moire_period
+  step_A: 2.0                    # TODO(4a): experimental scan step
+detector:
+  max_angle_mrad: 40
+  downsample_to: null            # TODO(4a): detector pixels (e.g. 128 for EMPAD-like)
+  virtual:
+    bf: [0.0, 1.5]
+    df: [3.0, 40.0]
+method: prism
+potential:
+  slicing: 1.0                   # uniform slices: rippled layers and the membrane have no clean atomic planes
+membrane: null                   # free-standing; see small_alpha_membrane.yaml
+max_size_GB: 50
