@@ -1,12 +1,19 @@
 # Production multislice parameters for WSe₂ at 80 kV. Every simulation config `extends` this.
-# PROVISIONAL until scripts/01a_convergence.py has run — then replace with the converged values
-# and note the convergence run directory here.
 # Only keys shared by all simulation configs (energy_eV, potential) belong in this file.
+#
+# From 01a, run convergence/wse2_80kV_20261116-124423 (tolerance 2 % on the {1,0}, {1,1}, {2,0}
+# family-mean Bragg intensities, 120 mrad):
+#   sampling 0.05 Å: within 1.7 % of 0.025 Å
+#   2 frozen phonons: within 0.9 % of 16 (1 static configuration is 2–15 % off)
+#   uniform 0.5 Å slices: within 0.12 % of 0.1 Å (1.0 Å: 0.7 %; 5-layer stack)
+# atomic_planes slicing with the 0.5 Å margin (fixed after that run) agrees with the thin-slice
+# limit in tests/test_sim.py and is cheaper for flat crystals; confirm it with a 01a rerun before
+# switching. Debye-Waller sigmas in configs/materials/wse2.yaml are still PROVISIONAL.
 energy_eV: 80000
 potential:
   sampling_A: 0.05
-  slicing: atomic_planes
-  n_frozen_phonons: 8
+  slicing: 0.5
+  n_frozen_phonons: 2
   parametrization: lobato
   projection: infinite
   seed: 0

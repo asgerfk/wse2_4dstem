@@ -18,7 +18,7 @@ detector:
     bf: [0.0, 1.5]
     df: [3.0, 40.0]
 method: prism
-potential:
-  slicing: 1.0                   # uniform slices: rippled layers and the membrane have no clean atomic planes
+# potential: production's uniform 0.5 Å slices (converged to 0.1 %; rippled layers and the membrane
+# have no clean atomic planes). 1.0 Å halves the slices at ~0.7 % error — fine for exploratory runs.
 membrane: null                   # free-standing; see small_alpha_membrane.yaml
 max_size_GB: 50

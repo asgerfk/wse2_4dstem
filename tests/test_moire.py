@@ -31,7 +31,7 @@ def _load(*overrides, config="fourdstem_moire/small_alpha.yaml"):
 
 def test_configs_load_and_unknown_keys_raise():
     plain = _load()
-    assert plain.membrane is None and plain.potential.slicing == 1.0
+    assert plain.membrane is None and plain.potential.slicing == 0.5        # production
     assert plain.potential.sampling_A == 0.05            # from production/ via extends
     membrane = _load(config="fourdstem_moire/small_alpha_membrane.yaml").membrane
     assert membrane.composition == {"Si": 3.0, "N": 4.0} and membrane.side == "exit"

@@ -26,18 +26,20 @@ def test_atomic_plane_slices_put_each_plane_in_its_own_slice(material):
     assert len(slices) == len(planes) + 1        # plus the vacuum slice below the specimen
     assert sum(slices) == pytest.approx(atoms.cell[2, 2])
     assert all(thickness > 0 for thickness in slices)
-    # each plane sits at the start of its slice (where abTEM applies the potential), so the
-    # slice boundaries are the plane heights and each slice spans the gap to the next plane
-    assert np.cumsum(slices)[:-1] == pytest.approx(planes, abs=1e-3)
+    # each plane sits a fixed 0.5 Å above the start of its slice (where abTEM applies the
+    # potential), so each slice spans exactly the gap to the next plane
+    assert np.cumsum(slices)[:-1] == pytest.approx(planes - 0.5, abs=1e-3)
     assert slices[1] == pytest.approx(material.chalcogen_height_A, abs=1e-6)       # Se → W
     assert slices[3] == pytest.approx(material.d_interlayer_A - 2 * material.chalcogen_height_A,
                                       abs=1e-6)                                      # Se → next Se
 
 
 @pytest.mark.slow
-def test_atomic_plane_slicing_matches_the_thin_slice_limit(material):
+@pytest.mark.parametrize("n_frozen_phonons", [1, 4])
+def test_atomic_plane_slicing_matches_the_thin_slice_limit(material, n_frozen_phonons):
     """Bragg intensities of a 3-layer stack with one slice per atomic plane agree with 0.1 Å
-    uniform slices (the multislice thin-slice limit) — the old midpoint boundaries were ~3 % off."""
+    uniform slices (the multislice thin-slice limit), also with frozen phonons (same seed) —
+    midpoint boundaries were ~3 % off, boundaries right at the planes up to 5.5 % with phonons."""
     from wse2_4dstem.sim.diffraction import simulate_diffraction
     from wse2_4dstem.structures.io import to_abtem
     from wse2_4dstem.structures.stacks import build_2h_stack
@@ -47,7 +49,7 @@ def test_atomic_plane_slicing_matches_the_thin_slice_limit(material):
     g_vectors = hexagonal_g_vectors(material.a_A)
 
     def means(slicing):
-        cfg = PotentialConfig(sampling_A=0.05, slicing=slicing, n_frozen_phonons=1)
+        cfg = PotentialConfig(sampling_A=0.05, slicing=slicing, n_frozen_phonons=n_frozen_phonons)
         patterns = simulate_diffraction(atoms, material, cfg, energy_eV=80e3, max_angle_mrad=120.0)
         return family_means(integrate_bragg(patterns, g_vectors, 0.05))
 

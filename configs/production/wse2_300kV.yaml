@@ -1,3 +1,8 @@
-# Production parameters at 300 kV. PROVISIONAL until 01a has been run at 300 kV.
+# Production parameters at 300 kV. From 01a, run convergence/wse2_300kV_20261116-124505:
+#   sampling 0.07 Å: within 1.8 % of 0.025 Å
+#   2 frozen phonons: within 0.8 % of 16
+#   uniform 0.5 Å slices: within 0.05 % of 0.1 Å (1.0 Å: 0.4 %)
 extends: production/wse2_80kV.yaml
 energy_eV: 300000
+potential:
+  sampling_A: 0.07

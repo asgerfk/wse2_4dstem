@@ -150,3 +150,123 @@ def forcefield_check(lattice: dict, curves: dict[str, dict], run: "Run") -> None
     axes[0, 1].set_ylabel("energy above minimum (eV)")
     axes[0, 1].legend(fontsize=6)
     _close(fig, run.path("forcefield_check.png"))
+
+
+# Palette (validated categorical slots and ramps; see the dataviz reference palette)
+PARALLEL_COLOUR = "#2a78d6"      # blue: parallel (R-type) interfaces
+ANTIPARALLEL_COLOUR = "#eb6834"  # orange: antiparallel (H-type) interfaces
+SEQUENTIAL_STEPS = ["#cde2fb", "#86b6ef", "#3987e5", "#1c5cab", "#0d366b"]   # blue, light → dark
+ARROW_STEPS = ["#86b6ef", "#3987e5", "#1c5cab", "#0d366b"]   # same ramp without the near-white end
+DIVERGING_STEPS = ["#184f95", "#6da7ec", "#f0efec", "#ef8e8d", "#b72c2c"]     # blue ↔ gray ↔ red
+
+
+def colormap(kind: str):
+    """'sequential' (one blue hue, light → dark) or 'diverging' (blue ↔ neutral gray ↔ red)."""
+    from matplotlib.colors import LinearSegmentedColormap
+
+    steps = SEQUENTIAL_STEPS if kind == "sequential" else DIVERGING_STEPS
+    return LinearSegmentedColormap.from_list(kind, steps)
+
+
+def layer_displacements(atoms: "Atoms", layers: list[int], path, *, kind: str = "inplane",
+                        sublayer: int = 1, stride: int = 0, remove_mean: bool = True,
+                        title: str | None = None) -> None:
+    """How the atoms of individual layers moved during relaxation, one panel per layer.
+
+    ``kind='inplane'``: arrows from the rigid position along the in-plane displacement,
+    coloured by its magnitude, magnified by a common factor (stated in the title).
+    ``kind='vertical'``: atoms coloured by their out-of-plane displacement.
+    Every panel shares the arrow scale and the colour scale, so layers compare directly.
+    `sublayer` picks the atoms (1 = metal), `stride` is the arrow spacing in Å (0 → 24 across), `remove_mean` subtracts each
+    layer's average shift (a rigid slide is not reconstruction). The view is rotated so the moiré
+    cell edge a1 lies along x and shows an L × L√3 window (two moiré cells), in nm.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib.colors import LinearSegmentedColormap, Normalize, TwoSlopeNorm
+
+    from wse2_4dstem.structures import LAYER, POSITIONS_RIGID, SUBLAYER
+    from wse2_4dstem.structures.twisted import minimum_image_xy
+
+    cell = np.asarray(atoms.cell)
+    twisted = int(atoms.info["n_bottom"]) - 1
+    # rotate so the moiré cell edge a1 lies along x, then show an L × L√3 window (two moiré
+    # cells) filled from periodic images, one atom per grid bin so arrows are evenly spaced
+    phi = np.arctan2(cell[0, 1], cell[0, 0])
+    rotation = np.array([[np.cos(-phi), -np.sin(-phi)], [np.sin(-phi), np.cos(-phi)]])
+    period = float(np.linalg.norm(cell[0, :2]))
+    width, height = period, period * np.sqrt(3)
+    images = np.array([i * cell[0, :2] + j * cell[1, :2] for i in range(-2, 3) for j in range(-2, 3)])
+    bins = (24, int(round(24 * np.sqrt(3)))) if not stride else (int(period / stride), int(height / stride))
+
+    data = []
+    for layer in layers:
+        mask = (np.asarray(atoms.arrays[LAYER]) == layer) & (np.asarray(atoms.arrays[SUBLAYER]) == sublayer)
+        rigid = np.asarray(atoms.arrays[POSITIONS_RIGID])[mask]
+        offset = atoms.get_positions()[mask] - rigid
+        inplane = minimum_image_xy(offset[:, :2], cell)
+        vertical = offset[:, 2]
+        if remove_mean:
+            inplane = inplane - inplane.mean(axis=0)
+            vertical = vertical - vertical.mean()
+        xy = ((rigid[:, None, :2] + images[None]) @ rotation.T).reshape(-1, 2)
+        u = np.repeat((inplane @ rotation.T)[:, None], len(images), axis=1).reshape(-1, 2)
+        uz = np.repeat(vertical[:, None], len(images), axis=1).ravel()
+        inside = (xy[:, 0] >= 0) & (xy[:, 0] < width) & (xy[:, 1] >= 0) & (xy[:, 1] < height)
+        xy, u, uz = xy[inside], u[inside], uz[inside]
+        cells = (np.floor(xy[:, 0] / width * bins[0]).astype(int) * bins[1]
+                 + np.floor(xy[:, 1] / height * bins[1]).astype(int))
+        _, first = np.unique(cells, return_index=True)
+        data.append((layer, xy[first], u[first], uz[first]))
+
+    if kind == "inplane":
+        magnitudes = np.concatenate([np.linalg.norm(u, axis=1) for _, _, u, _ in data])
+        top = float(np.percentile(magnitudes, 99))
+        spacing = float(np.sqrt(width * height / len(data[0][1])))     # typical arrow spacing
+        magnify = 1.5 * spacing / max(top, 1e-12)
+        norm = Normalize(0.0, top)
+    elif kind == "vertical":
+        limit = float(np.percentile(np.abs(np.concatenate([v for *_, v in data])), 99))
+        norm = TwoSlopeNorm(0.0, -limit, limit)
+    else:
+        raise ValueError(f"kind must be 'inplane' or 'vertical', got {kind!r}")
+
+    import matplotlib.pyplot as plt
+
+    from wse2_4dstem.plotting.style import apply_style
+
+    apply_style()
+    columns = 2 if len(layers) >= 4 else len(layers)
+    rows = (len(layers) + columns - 1) // columns
+    fig, axes = plt.subplots(rows, columns, figsize=(2.4 * columns + 1.3, 2.4 * np.sqrt(3) * rows + 0.7),
+                             squeeze=False, sharex=True, sharey=True, layout="constrained")
+    for axis, (layer, xy, inplane, vertical) in zip(axes.flat, data):
+        if kind == "inplane":
+            mappable = axis.quiver(xy[:, 0] / 10, xy[:, 1] / 10, inplane[:, 0] * magnify / 10,
+                                   inplane[:, 1] * magnify / 10, np.linalg.norm(inplane, axis=1),
+                                   cmap=LinearSegmentedColormap.from_list("arrows", ARROW_STEPS), norm=norm,
+                                   angles="xy", scale_units="xy", scale=1, width=0.006, headwidth=3.5)
+        else:
+            mappable = axis.scatter(xy[:, 0] / 10, xy[:, 1] / 10, c=vertical, s=6,
+                                    cmap=colormap("diverging"), norm=norm, linewidths=0)
+        position = layer - twisted - 0.5
+        axis.set_title(f"layer {layer}  ({position:+.1f} layers from the interface)", fontsize=8)
+        axis.set_aspect("equal")
+        axis.grid(False)
+    for axis in axes[-1]:
+        axis.set_xlabel("x along a₁ (nm)")
+    for axis in axes[:, 0]:
+        axis.set_ylabel("y (nm)")
+    for axis in axes.flat[len(data):]:
+        axis.axis("off")
+    label = ("in-plane displacement |u| (Å)" if kind == "inplane" else "out-of-plane displacement u_z (Å)")
+    fig.colorbar(mappable, ax=axes, shrink=0.8, label=label)
+    if title is None:
+        title = (f"{atoms.info.get('interface', '?')} {atoms.info.get('n_bottom')}+{atoms.info.get('n_top')}, "
+                 f"θ = {atoms.info.get('theta_actual', 0):.2f}°")
+    if kind == "inplane":
+        title += f"\narrows magnified ×{magnify:.0f}, same scale in every panel"
+    fig.suptitle(title)
+    fig.savefig(path)
+    plt.close(fig)
+    print(f"  -> {path}")
