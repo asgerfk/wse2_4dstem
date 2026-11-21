@@ -29,6 +29,7 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 | 3a | `scripts/03a_tilt_series.py` | Tilt-series diffraction + kinematic layer-count fit (port of the BSc hBN pipeline) |
 | 3b | `scripts/03b_tilt_rotated_check.py` | Beam-tilt approximation vs a rotated flake |
 | 4a | `scripts/04a_fourdstem_moire.py` | 4D-STEM of a relaxed moiré cell (exact orthogonal cell, optional amorphous SiNₓ membrane, size guard) |
+| 4b | `scripts/04b_bragg_interferometry.py` | Bragg interferometry: local interlayer displacement at the twisted interface from the overlapping-disk intensities, compared with U from the 2c displacement fields (interface layers and block means) |
 | –  | `scripts/submit.py` | Render (and optionally submit) an LSF job for any driver on the DTU HPC |
 
 Every driver runs the same way:

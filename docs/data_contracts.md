@@ -53,3 +53,28 @@ Written by `wse2_4dstem.groundtruth.fields.save_maps`.
 | `field__<name>` | 2D (or stacked 3D: layer/interface × y × x) arrays, e.g. `field__interlayer_spacing` |
 | `units__<name>` | Unit string for each field |
 | `meta` | JSON string: source structure, layers/interfaces covered, grid spacing, in-plane cell (`cell_xy_A`), schema version, and `summary` (incl. `depth_profile`: spreads per layer/interface vs position from the twisted interface) |
+
+## 4. Bragg-interferometry fit (`bragg_fit.npz`) — `bragg_schema_version = 1`
+
+Written by `wse2_4dstem.analysis.bragg_interferometry.save_fit` (task 4b) from a 4a run, read
+back with `load_fit`. Scan axes are i (x) and j (y) of the 4a scan; vectors are in the 4a frame
+unless the key says `structure` (`to_structure`: mirror y if flipped, then rotate — the map of
+`moire.to_structure_frame`). U is the registry of the top block relative to the bottom one,
+U = (R − 1) r + u_top − R u_bottom; the model phase of each disk is 2π g_top·U.
+
+| Key | Meaning |
+|---|---|
+| `x`, `y` | Scan positions (Å), 4a frame (from the zarr scan axes) |
+| `xy_structure` | (nx, ny, 2) scan positions in the structure frame of the 2c maps |
+| `family` | Disk family per disk, `"10"` / `"11"` |
+| `g_bottom`, `g_top` | (n, 2) disk centres of the bottom / top block (1/Å, no 2π), 4a frame |
+| `intensity` | (n, nx, ny) integrated disk intensity (background-subtracted if configured) |
+| `background` | (n, nx, ny) the subtracted background; zeros if none |
+| `params` | (n, 3) A, B, C of I/⟨I⟩ = A + B cos 2πg_top·U + C sin 2πg_top·U |
+| `u` | (2, nx, ny) fitted U (Å), 4a frame, gauge as fitted |
+| `u_structure` | (2, nx, ny) the same in the structure frame |
+| `u_rigid_structure` | (2, nx, ny) rigid twist (R − 1) r at the scan positions, structure frame |
+| `u_groundtruth__<ref>` | (2, nx, ny) U from the 2c displacement fields, structure frame; `<ref>` = `interface` (the two layers at the twisted interface) or `block_mean` (mean over each block's layers); absent without 2c |
+| `u_aligned__<ref>` | (2, nx, ny) the fit with its gauge (sign, shift, top-lattice vectors) fitted to that reference |
+| `residual` | (nx, ny) rms model − data over disks, relative to each disk's mean intensity |
+| `meta` | JSON string: the run's summary — schema version, source 4a run and 2c file, config, a, θ, disk table, fit info, per-reference comparison numbers and gauge |

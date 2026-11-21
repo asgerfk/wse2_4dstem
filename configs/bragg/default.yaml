@@ -1,0 +1,14 @@
+# → wse2_4dstem.analysis.bragg_interferometry.BraggInterferometryConfig
+#   (scripts/04b_bragg_interferometry.py)
+# Bragg interferometry on a 4a moiré run; set the inputs with
+#   --set run=<4a run directory> --set groundtruth=<2c run directory>/groundtruth.npz
+run: ""
+groundtruth: ""
+families: ["10", "11"]
+region: overlap            # overlap | union
+background: none           # none | between_spots
+model: harmonic1           # harmonic1 | cos2
+n_iterations: 30
+tolerance_A: 1.0e-3
+seed_offsets: 4            # model cos2 only
+smoothness: 0.3            # penalty towards the neighbour mean (units of the misfit curvature)

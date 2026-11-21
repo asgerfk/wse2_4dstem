@@ -50,6 +50,49 @@ def fourdstem_overview(patterns, images: dict[str, np.ndarray],
     _close(fig, run.path("overview.png"))
 
 
+def bragg_overview(fit: dict[str, Any], run: "Run") -> None:
+    """Bragg interferometry (4b): summed {1,0} disk intensity, fit residual, and the
+    reconstruction part |U − rigid twist − mean| of the fit and of the 2c references, plus the
+    error |U − U_2c| at the interface. Scan grid, x to the right."""
+    import matplotlib
+    matplotlib.use("Agg")
+
+    def reconstruction(u: np.ndarray) -> np.ndarray:
+        part = u - fit["u_rigid_structure"]
+        part = part - part.reshape(2, -1).mean(axis=1)[:, None, None]
+        return np.linalg.norm(part, axis=0)
+
+    family = np.asarray(fit["family"]).astype(str)
+    intensity = fit["intensity"][family == "10"]
+    panels = [("{1,0} disks / mean", (intensity / intensity.mean(axis=(1, 2), keepdims=True)).mean(axis=0)),
+              ("fit residual (rel.)", fit["residual"])]
+    aligned_key = "u_aligned__interface"
+    fitted = fit[aligned_key] if aligned_key in fit else fit["u_structure"]
+    panels.append(("fit: |U − rigid| (Å)", reconstruction(fitted)))
+    for name in ("interface", "block_mean"):
+        if f"u_groundtruth__{name}" in fit:
+            panels.append((f"2c {name}: |U − rigid| (Å)", reconstruction(fit[f"u_groundtruth__{name}"])))
+    if aligned_key in fit:
+        panels.append(("|U − U_2c interface| (Å)",
+                       np.linalg.norm(fit[aligned_key] - fit["u_groundtruth__interface"], axis=0)))
+
+    columns = min(3, len(panels))
+    rows = (len(panels) + columns - 1) // columns
+    fig, axes = figure(width_frac=1.0, aspect=0.33 * rows, ncols=columns, nrows=rows, squeeze=False)
+    shared = [index for index, (title, _) in enumerate(panels) if "rigid" in title]
+    vmax = max(float(np.nanmax(panels[index][1])) for index in shared) if shared else None
+    for index, (axis, (title, data)) in enumerate(zip(axes.flat, panels)):
+        limits = {"vmin": 0.0, "vmax": vmax} if index in shared else {}
+        image = axis.imshow(np.asarray(data).T, origin="lower", cmap=colormap("sequential"), **limits)
+        axis.set_title(title)
+        axis.set_xticks([])
+        axis.set_yticks([])
+        fig.colorbar(image, ax=axis, fraction=0.046)
+    for axis in axes.flat[len(panels):]:
+        axis.axis("off")
+    _close(fig, run.path("bragg_overview.png"))
+
+
 def structure_topview(atoms: "Atoms", run: "Run", name: str = "structure_topview.png") -> None:
     """Top view of a (twisted) structure, metal atoms coloured by layer."""
     import matplotlib

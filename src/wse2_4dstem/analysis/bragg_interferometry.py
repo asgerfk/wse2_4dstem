@@ -1,0 +1,648 @@
+"""Task 4b — Bragg interferometry: the local interlayer displacement at the twisted interface
+from the intensities of the overlapping Bragg disks of the two blocks.
+
+In a small-angle twisted stack the bottom and top blocks give two sets of Bragg disks, g_b and
+g_t = R(θ)·g_b, split by about θ·|g|; for α above half that splitting they overlap. For a probe
+at r, the bottom block's disk carries the phase −2π g_b·u_b(r) and the top block's −2π g_t·u_t(r)
+(u = relaxation displacement of each block), and the probe position adds 2π(g_b − g_t)·r. The
+intensity in the overlap therefore depends on the single phase
+
+    2π g_t·U(r),    U(r) = (R − 1) r + u_t(r) − R u_b(r)
+
+exactly (g_b·r − g_t·r = g_t·(R − 1) r and g_b·u_b = g_t·R u_b). U is the local registry of
+the top block relative to the bottom one; for small θ, U ≈ θ ẑ×r + u_t − u_b. The model fitted
+per disk is the first Fourier harmonic of the intensity in U:
+
+    I_g(r) = A_g + B_g cos(2π g_t·U(r)) + C_g sin(2π g_t·U(r))        (model "harmonic1")
+
+For a centrosymmetric bilayer C_g = 0, the cos²(π g·u) form of Bragg interferometry for twisted
+bilayer graphene (Kazmierczak et al., Nat. Mater. 2021 — from memory, verify); WSe₂ layers are
+not centrosymmetric and the 6+6 stacks are thick, so A, B, C are free per disk by default
+(model "cos2" fixes C = 0).
+
+Pipeline (`run_analysis`):
+  1. `load_scan` — 4a patterns, scan positions from the zarr scan axes, frame info, α.
+  2. `bragg_disks` — bottom/top disk centres from the lattice constant and θ, mapped into the
+     4a pattern frame (rotation, mirror for a membrane on the exit side).
+  3. `disk_masks` + `integrate_disks` — I_g per position over the overlap (or union) of each
+     pair; `background_masks` gives equal regions between the spots (diffuse scattering, e.g.
+     the membrane), always used as a diagnostic and subtracted if configured.
+  4. `fit_displacement` — alternate (a) a per-disk linear fit of A, B, C given U and (b) a
+     per-position Gauss–Newton fit of U given A, B, C, starting from the rigid twist.
+  5. `groundtruth_displacements` + `align_to_reference` + `compare` — U from the 2c
+     displacement fields (two references: the two layers at the twisted interface, and each
+     block's mean, since every layer of a block contributes to its disks) and error statistics.
+
+Gauge: with free B_g, C_g a constant shift U → U + U₀ and the sign U → −U only rotate
+(B_g, C_g), so the fit fixes U up to a global shift, a global sign and top-lattice vectors (which
+change no g_t·U by more than an integer). `align_to_reference` fits those away before comparing;
+for measured data the rigid-twist start fixes the sign and the AA sites fix the shift.
+
+Frames: g, scan positions and the fitted U live in the 4a frame; `to_structure` (the same linear
+map as `moire.to_structure_frame`: mirror y if flipped, then rotate) takes points and vectors to
+the structure frame of the 2c maps, `to_scan_frame` back.
+"""
+from __future__ import annotations
+
+import json
+import math
+import warnings
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from wse2_4dstem.groundtruth.fields import GroundTruthMaps
+    from wse2_4dstem.runs import Run
+
+BRAGG_SCHEMA_VERSION = 1
+FAMILIES = {"10": 1.0, "11": float(np.sqrt(3.0))}     # |g| in units of |g10| = 2/(√3 a)
+MODELS = ("harmonic1", "cos2")
+REGIONS = ("overlap", "union")
+BACKGROUNDS = ("none", "between_spots")
+
+
+@dataclass
+class BraggInterferometryConfig:
+    """Config for scripts/04b_bragg_interferometry.py."""
+    run: str = ""                      # 4a run directory (patterns.zarr, summary.json, run.json)
+    groundtruth: str = ""              # 2c groundtruth.npz of the same structure; "" → no comparison
+    families: list[str] = field(default_factory=lambda: ["10", "11"])
+    region: str = "overlap"            # "overlap" (lens of the two disks) | "union"
+    background: str = "none"           # "none" | "between_spots" (subtract equal regions at the
+                                       # same |g|, rotated 30°: membrane / diffuse scattering)
+    model: str = "harmonic1"           # "harmonic1" (A + B cos + C sin) | "cos2" (C = 0)
+    n_iterations: int = 30             # alternating fit: (A, B, C) given U ↔ U given (A, B, C)
+    tolerance_A: float = 1e-3          # stop when the rms change of U per iteration is below this
+    seed_offsets: int = 4              # model cos2 only (its fit is not shift-invariant): this
+                                       # many global offsets of the start per lattice direction
+    smoothness: float = 0.3            # penalty weight towards the neighbour mean, in units of the
+                                       # misfit's mean curvature; 0 → each position independent
+                                       # (cos2 needs ~0.3 to stay on one ±U branch; 2026-11-21 scan)
+
+
+@dataclass
+class ScanData:
+    patterns: np.ndarray               # (nx, ny, nkx, nky) float32
+    kx: np.ndarray                     # (nkx,) 1/Å, 4a frame
+    ky: np.ndarray                     # (nky,)
+    x: np.ndarray                      # (nx,) scan positions, Å, 4a frame
+    y: np.ndarray                      # (ny,)
+    semiangle_mrad: float
+    wavelength_A: float
+    frame: dict[str, Any]              # 4a summary "frame": frame_rotation_deg, flipped_about_x, ...
+    structure_info: dict[str, Any]     # 4a summary "structure_info" (theta_actual, moire_period_A, ...)
+    structure: str                     # path of the relaxed structure the 4a run used
+
+
+@dataclass
+class DiskSet:
+    family: list[str]                  # "10" / "11" per disk
+    g_bottom: np.ndarray               # (n, 2) 1/Å, 4a frame
+    g_top: np.ndarray                  # (n, 2) 1/Å, 4a frame — the g of the model's phase 2π g_t·U
+    g_structure: np.ndarray            # (n, 2) bottom-block g in the structure frame
+
+
+@dataclass
+class FitResult:
+    u: np.ndarray                      # (2, nx, ny) Å, 4a frame
+    params: np.ndarray                 # (n_disks, 3) A, B, C (intensities normalised per disk)
+    residual: np.ndarray               # (nx, ny) rms model − data over disks, relative to <I>
+    history: list[float]               # rms change of U per iteration
+
+
+# --- frames and lattices -----------------------------------------------------------------------
+
+def rotation(theta_deg: float) -> np.ndarray:
+    c, s = math.cos(math.radians(theta_deg)), math.sin(math.radians(theta_deg))
+    return np.array([[c, -s], [s, c]])
+
+
+def to_structure(vectors: np.ndarray, frame: dict[str, Any]) -> np.ndarray:
+    """4a frame → structure frame for points or vectors with the last axis of length 2."""
+    vectors = np.array(vectors, dtype=float)
+    if frame.get("flipped_about_x"):
+        vectors[..., 1] = -vectors[..., 1]
+    return vectors @ rotation(float(frame["frame_rotation_deg"])).T
+
+
+def to_scan_frame(vectors: np.ndarray, frame: dict[str, Any]) -> np.ndarray:
+    """Structure frame → 4a frame (inverse of `to_structure`)."""
+    vectors = np.asarray(vectors, dtype=float) @ rotation(-float(frame["frame_rotation_deg"])).T
+    if frame.get("flipped_about_x"):
+        vectors[..., 1] = -vectors[..., 1]
+    return vectors
+
+
+def lattice_constant(structure_info: dict[str, Any]) -> float:
+    """``a_used`` if recorded, else from the moiré period: L = a / (2 sin(θ/2))
+    (`structures.commensurate.moire_period_A`, which the builder records)."""
+    if "a_used" in structure_info:
+        return float(structure_info["a_used"])
+    theta = math.radians(float(structure_info["theta_actual"]))
+    return 2.0 * float(structure_info["moire_period_A"]) * math.sin(theta / 2.0)
+
+
+def grid_points(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """(nx, ny, 2) Cartesian points of a scan grid."""
+    X, Y = np.meshgrid(np.asarray(x, float), np.asarray(y, float), indexing="ij")
+    return np.stack([X, Y], axis=-1)
+
+
+def _family_vectors(a_A: float, family: str) -> np.ndarray:
+    """The six bottom-lattice reciprocal vectors of one family, structure frame, by angle."""
+    from wse2_4dstem.structures.layers import lattice_vectors
+
+    if family not in FAMILIES:
+        raise ValueError(f"unknown disk family {family!r} (known: {sorted(FAMILIES)})")
+    reciprocal = np.linalg.inv(lattice_vectors(a_A)).T          # rows b1, b2: a_i·b_j = δ_ij
+    target = FAMILIES[family] * 2.0 / (math.sqrt(3.0) * a_A)
+    n = np.arange(-3, 4)
+    integers = np.array([(i, j) for i in n for j in n], float)
+    g = integers @ reciprocal
+    g = g[np.abs(np.linalg.norm(g, axis=1) - target) < 1e-9 * target]
+    if len(g) != 6:
+        raise RuntimeError(f"found {len(g)} vectors in family {family}, expected 6")
+    return g[np.argsort(np.mod(np.arctan2(g[:, 1], g[:, 0]), 2 * np.pi))]
+
+
+def top_lattice(a_A: float, theta_deg: float) -> np.ndarray:
+    """Rows: the top block's primitive lattice vectors (structure frame) — U is defined modulo
+    these (they change every g_t·U by an integer)."""
+    from wse2_4dstem.structures.layers import lattice_vectors
+
+    return lattice_vectors(a_A) @ rotation(theta_deg).T
+
+
+# --- step 1: data -------------------------------------------------------------------------------
+
+def load_scan(run_dir: str | Path) -> ScanData:
+    """Read a 4a run: patterns (abtem.from_zarr), kx/ky from the pattern coordinates, scan x/y
+    from the two ScanAxis entries (offset + i·sampling), α and energy from run.json, frame and
+    structure from summary.json."""
+    import abtem
+
+    from wse2_4dstem.storage import load_json
+
+    run_dir = Path(run_dir)
+    record = load_json(run_dir / "run.json")
+    summary = load_json(run_dir / "summary.json")
+    patterns = abtem.from_zarr(str(run_dir / "patterns.zarr")).compute()
+    config = record["config"]
+    return scan_from_patterns(patterns, float(config["probe"]["semiangle_mrad"]),
+                              float(config["energy_eV"]), summary["frame"],
+                              summary["structure_info"], str(summary.get("structure", "")))
+
+
+def scan_from_patterns(patterns, semiangle_mrad: float, energy_eV: float, frame: dict[str, Any],
+                       structure_info: dict[str, Any], structure: str = "") -> ScanData:
+    """`ScanData` from an in-memory 4D DiffractionPatterns (used by `load_scan` and tests)."""
+    from abtem.core.energy import energy2wavelength
+
+    if len(patterns.shape) != 4:
+        raise ValueError(f"expected 4D patterns (scan x, scan y, kx, ky), got shape {patterns.shape}")
+    axes = patterns.ensemble_axes_metadata
+    labels = [getattr(axis, "label", None) for axis in axes]
+    if labels != ["x", "y"]:
+        raise ValueError(f"expected scan axes labelled x, y; got {labels}")
+    x, y = [float(getattr(axis, "offset", 0.0) or 0.0)
+            + float(axis.sampling) * np.arange(n) for axis, n in zip(axes, patterns.shape[:2])]
+    kx, ky = [np.asarray(c, dtype=float) for c in patterns.coordinates[-2:]]
+    array = np.asarray(patterns.to_cpu().array, dtype=np.float32)
+    return ScanData(patterns=array, kx=kx, ky=ky, x=x, y=y, semiangle_mrad=float(semiangle_mrad),
+                    wavelength_A=float(energy2wavelength(float(energy_eV))), frame=dict(frame),
+                    structure_info=dict(structure_info), structure=structure)
+
+
+# --- steps 2-3: disks, masks, integration ------------------------------------------------------
+
+def bragg_disks(a_A: float, theta_deg: float, frame: dict[str, Any],
+                families: list[str]) -> DiskSet:
+    """Six disks per family for the bottom block (lattice_vectors(a), unrotated in the structure
+    frame) and the top block (rotated by θ, as `structures.twisted` builds it), paired by index,
+    then mapped into the 4a frame with `to_scan_frame`."""
+    labels, bottom = [], []
+    for family in families:
+        g = _family_vectors(a_A, family)
+        bottom.append(g)
+        labels += [family] * len(g)
+    g_structure = np.vstack(bottom)
+    g_top_structure = g_structure @ rotation(theta_deg).T
+    return DiskSet(family=labels, g_bottom=to_scan_frame(g_structure, frame),
+                   g_top=to_scan_frame(g_top_structure, frame), g_structure=g_structure)
+
+
+def disk_masks(disks: DiskSet, kx: np.ndarray, ky: np.ndarray, radius_inv_A: float,
+               region: str) -> np.ndarray:
+    """Boolean (n_disks, nkx, nky): the intersection ("overlap") or union of the two disks of
+    radius α/λ around g_bottom and g_top. A mask without pixels raises, naming the disk, its
+    splitting and the radius (the lens needs radius > splitting/2 and pixels finer than it)."""
+    if region not in REGIONS:
+        raise ValueError(f"unknown region {region!r} (use one of {REGIONS})")
+    KX, KY = np.meshgrid(np.asarray(kx, float), np.asarray(ky, float), indexing="ij")
+
+    def inside(centres: np.ndarray) -> np.ndarray:
+        return ((KX[None] - centres[:, 0, None, None]) ** 2
+                + (KY[None] - centres[:, 1, None, None]) ** 2) <= radius_inv_A ** 2
+
+    bottom, top = inside(disks.g_bottom), inside(disks.g_top)
+    masks = bottom & top if region == "overlap" else bottom | top
+    for index in np.flatnonzero(masks.sum(axis=(1, 2)) == 0):
+        splitting = float(np.linalg.norm(disks.g_top[index] - disks.g_bottom[index]))
+        raise ValueError(
+            f"no pixels in the {region} of disk {index} (family {disks.family[index]}): splitting "
+            f"{splitting:.4f} 1/Å, radius {radius_inv_A:.4f} 1/Å — the overlap needs radius > "
+            f"splitting/2 and a pixel size below its width")
+    return masks
+
+
+def background_masks(disks: DiskSet, kx: np.ndarray, ky: np.ndarray, radius_inv_A: float,
+                     region: str) -> np.ndarray:
+    """The disk masks with every centre rotated by 30° about k = 0: equal regions at the same
+    |g| between the spots, where only diffuse scattering lands. Pixel counts can differ from the
+    disk masks by discretisation; `run_analysis` rescales by the count ratio."""
+    turn = rotation(30.0)
+    rotated = DiskSet(family=list(disks.family), g_bottom=disks.g_bottom @ turn.T,
+                      g_top=disks.g_top @ turn.T, g_structure=disks.g_structure @ turn.T)
+    return disk_masks(rotated, kx, ky, radius_inv_A, region)
+
+
+def integrate_disks(patterns: np.ndarray, masks: np.ndarray) -> np.ndarray:
+    """(n_disks, nx, ny): sum of each pattern over each mask (one matrix product)."""
+    nx, ny = patterns.shape[:2]
+    flat = patterns.reshape(nx * ny, -1)
+    weights = masks.reshape(len(masks), -1).astype(flat.dtype)
+    return (flat @ weights.T).T.reshape(len(masks), nx, ny).astype(np.float64)
+
+
+# --- step 4: fit ---------------------------------------------------------------------------------
+
+def rigid_twist_displacement(points: np.ndarray, theta_deg: float,
+                             origin: tuple[float, float] = (0.0, 0.0)) -> np.ndarray:
+    """(2, …) U of a rigidly twisted stack, (R(θ) − 1)(r − origin), for points (…, 2) in the
+    frame θ is given in — the start of the fit and the zero-reconstruction reference."""
+    shifted = np.asarray(points, float) - np.asarray(origin, float)
+    u = shifted @ (rotation(theta_deg) - np.eye(2)).T
+    return np.moveaxis(u, -1, 0)
+
+
+def _phases(g: np.ndarray, u: np.ndarray) -> np.ndarray:
+    return 2.0 * np.pi * (g @ u)                               # (n, P) from (n, 2) and (2, P)
+
+
+def _fit_params(intensity: np.ndarray, g: np.ndarray, u: np.ndarray, model: str) -> np.ndarray:
+    """Per-disk linear least squares for (A, B, C) given U; (n, 3)."""
+    phase = _phases(g, u)
+    params = np.zeros((len(g), 3))
+    for index in range(len(g)):
+        columns = [np.ones(phase.shape[1]), np.cos(phase[index])]
+        if model == "harmonic1":
+            columns.append(np.sin(phase[index]))
+        design = np.column_stack(columns)
+        solution = np.linalg.lstsq(design, intensity[index], rcond=None)[0]
+        params[index, :len(solution)] = solution
+    return params
+
+
+def _model(params: np.ndarray, phase: np.ndarray) -> np.ndarray:
+    return (params[:, 0, None] + params[:, 1, None] * np.cos(phase)
+            + params[:, 2, None] * np.sin(phase))
+
+
+def _misfit(intensity: np.ndarray, g: np.ndarray, params: np.ndarray, u: np.ndarray) -> np.ndarray:
+    return np.sum((_model(params, _phases(g, u)) - intensity) ** 2, axis=0)   # (P,)
+
+
+def _real_basis(g: np.ndarray) -> np.ndarray:
+    """Rows: the real-space lattice of the shortest two independent g (a_i·g_j = δ_ij) — U is
+    defined modulo this lattice (the top lattice for g = g_top)."""
+    shortest = g[np.argsort(np.linalg.norm(g, axis=1))]
+    second = next(v for v in shortest[1:] if abs(np.cross(shortest[0], v)) > 1e-12 * np.dot(v, v))
+    return np.linalg.inv(np.array([shortest[0], second])).T
+
+
+def _neighbour_mean(u: np.ndarray, shape: tuple[int, int], basis: np.ndarray) -> np.ndarray:
+    """(2, P) mean of the 4 nearest scan neighbours of each position, each first moved by the
+    lattice vector that brings it closest to that position (so lattice jumps don't count)."""
+    nx, ny = shape
+    field_u = u.reshape(2, nx, ny)
+    inverse = np.linalg.inv(basis)
+    total = np.zeros_like(field_u)
+    count = np.zeros((nx, ny))
+    for axis in (1, 2):
+        for direction in (1, -1):
+            centre = [slice(None)] * 3
+            other = [slice(None)] * 3
+            centre[axis] = slice(1, None) if direction == 1 else slice(None, -1)
+            other[axis] = slice(None, -1) if direction == 1 else slice(1, None)
+            difference = field_u[tuple(other)] - field_u[tuple(centre)]
+            fractional = np.einsum("kxy,kl->lxy", difference, inverse)
+            difference = difference - np.einsum("lxy,lk->kxy", np.round(fractional), basis)
+            total[tuple(centre)] += difference
+            count[tuple(centre)[1:]] += 1
+    return (field_u + total / count).reshape(2, -1)
+
+
+def _fit_positions(intensity: np.ndarray, g: np.ndarray, params: np.ndarray, u: np.ndarray,
+                   steps: int, max_step_A: float, target: np.ndarray | None = None,
+                   weight: float = 0.0, halvings: int = 8) -> np.ndarray:
+    """Damped Gauss–Newton on U at every position at once, minimising misfit + weight·|U −
+    target|² (the smoothness penalty, `target` = neighbour mean; weight 0 → none), with a
+    per-position backtracking line search: a step is kept only where it lowers that
+    position's objective (halved up to `halvings` times otherwise), so nothing oscillates; (2, P)."""
+    u = u.copy()
+    target = u if target is None else target
+
+    def objective(columns, values):
+        penalty = weight * np.sum((values - target[:, columns]) ** 2, axis=0) if weight else 0.0
+        return _misfit(intensity[:, columns], g, params, values) + penalty
+
+    everything = np.arange(u.shape[1])
+    current = objective(everything, u)
+    for _ in range(steps):
+        phase = _phases(g, u)
+        residual = _model(params, phase) - intensity                        # (n, P)
+        slope = -params[:, 1, None] * np.sin(phase) + params[:, 2, None] * np.cos(phase)
+        jacobian = 2.0 * np.pi * slope[:, :, None] * g[:, None, :]          # (n, P, 2)
+        jtj = np.einsum("npi,npj->pij", jacobian, jacobian) + weight * np.eye(2)
+        jtr = np.einsum("npi,np->pi", jacobian, residual) + weight * (u - target).T
+        damping = 1e-3 * np.trace(jtj, axis1=1, axis2=2)[:, None, None] * np.eye(2) + 1e-12 * np.eye(2)
+        step = -np.linalg.solve(jtj + damping, jtr[..., None])[..., 0].T    # (2, P)
+        length = np.linalg.norm(step, axis=0)
+        step *= np.minimum(1.0, max_step_A / np.maximum(length, 1e-30))
+        pending = np.ones(u.shape[1], bool)
+        for _ in range(halvings + 1):
+            columns = np.flatnonzero(pending)
+            trial = u[:, columns] + step[:, columns]
+            trial_objective = objective(columns, trial)
+            better = trial_objective < current[columns]
+            u[:, columns[better]], current[columns[better]] = trial[:, better], trial_objective[better]
+            pending[columns[better]] = False
+            if not pending.any():
+                break
+            step[:, pending] *= 0.5
+    return u
+
+
+def fit_displacement(intensities: np.ndarray, g: np.ndarray, u_start: np.ndarray,
+                     cfg: BraggInterferometryConfig) -> FitResult:
+    """Alternating least squares for the model in the module docstring.
+
+    (a) Given U: for each disk, linear least squares for (A, B, C) over all positions
+        (C = 0 for model "cos2").
+    (b) Given (A, B, C): a few damped Gauss–Newton steps on U at every position (line search
+        per position), with an optional penalty cfg.smoothness·(mean misfit curvature)·|U − Ū|²
+        towards the mean Ū of the scan neighbours. It keeps U continuous where the misfit is
+        flat or two-fold (model "cos2" cannot tell U from −U locally). For "harmonic1" the mean
+        of U is then reset to that of the start (the shift is a gauge freedom; fixing it keeps
+        the convergence measure meaningful).
+    `g` are the top-block vectors (4a frame). Intensities are normalised per disk by their
+    mean. For "cos2" cfg.seed_offsets² global offsets of the start are tried (that model is not
+    shift-invariant) and the lowest residual wins."""
+    if cfg.model not in MODELS:
+        raise ValueError(f"unknown model {cfg.model!r} (use one of {MODELS})")
+    g = np.asarray(g, float)
+    n, nx, ny = intensities.shape
+    intensity = (intensities / intensities.mean(axis=(1, 2), keepdims=True)).reshape(n, -1)
+    start = np.asarray(u_start, float).reshape(2, -1)
+    g_max = float(np.max(np.linalg.norm(g, axis=1)))
+    max_step = 0.1 / g_max                                    # a tenth of the shortest fringe period
+
+    basis = _real_basis(g)                                    # U is defined modulo this lattice
+    if cfg.model == "cos2" and cfg.seed_offsets > 1:
+        s = cfg.seed_offsets
+        offsets = [np.array([i / s, j / s]) @ basis for i in range(s) for j in range(s)]
+    else:
+        offsets = [np.zeros(2)]
+
+    best: tuple[float, FitResult] | None = None
+    for offset in offsets:
+        u = start + offset[:, None]
+        history: list[float] = []
+        for _ in range(cfg.n_iterations):
+            params = _fit_params(intensity, g, u, cfg.model)
+            weight = 0.0
+            if cfg.smoothness > 0:
+                phase = _phases(g, u)
+                slope = -params[:, 1, None] * np.sin(phase) + params[:, 2, None] * np.cos(phase)
+                curvature = np.mean(np.sum((2 * np.pi * slope[:, :, None] * g[:, None, :]) ** 2, axis=(0, 2))) / 2
+                weight = cfg.smoothness * curvature
+            new = _fit_positions(intensity, g, params, u, steps=5, max_step_A=max_step,
+                                 target=_neighbour_mean(u, (nx, ny), basis), weight=weight)
+            if cfg.model == "harmonic1":
+                new -= (new.mean(axis=1) - u.mean(axis=1))[:, None]
+            change = float(np.sqrt(np.mean(np.sum((new - u) ** 2, axis=0))))
+            u = new
+            history.append(change)
+            if change < cfg.tolerance_A:
+                break
+        params = _fit_params(intensity, g, u, cfg.model)
+        residual = np.sqrt(np.mean((_model(params, _phases(g, u)) - intensity) ** 2, axis=0))
+        score = float(np.mean(residual ** 2))
+        result = FitResult(u=u.reshape(2, nx, ny), params=params,
+                           residual=residual.reshape(nx, ny), history=history)
+        if best is None or score < best[0]:
+            best = (score, result)
+    return best[1]
+
+
+# --- step 5: ground truth and comparison -------------------------------------------------------
+
+def _wrap_into_cell(points: np.ndarray, cell_xy: np.ndarray) -> np.ndarray:
+    fractional = points @ np.linalg.inv(cell_xy)
+    return (fractional - np.floor(fractional)) @ cell_xy
+
+
+def _mean_inplane_displacement(maps: "GroundTruthMaps", layers: list[int],
+                               xy_structure: np.ndarray) -> np.ndarray:
+    """(…, 2) mean in-plane 2c displacement of `layers` at the points (periodic)."""
+    from scipy.interpolate import RegularGridInterpolator
+
+    cell_xy = np.asarray(maps.meta["cell_xy_A"], float)
+    wrapped = _wrap_into_cell(np.asarray(xy_structure, float), cell_xy)
+    query = np.stack([wrapped[..., 1], wrapped[..., 0]], axis=-1)       # fields are [y, x]
+    available = list(maps.meta["layers"])
+    total = np.zeros(wrapped.shape)
+    for layer in layers:
+        if layer not in available:
+            raise ValueError(f"2c maps have no layer {layer} (layers: {available})")
+        field_xy = maps.fields["displacement"][available.index(layer)]
+        for component in range(2):
+            values = np.asarray(field_xy[component], float)
+            if np.isnan(values).any():
+                raise ValueError(f"2c displacement of layer {layer} contains NaN")
+            interpolator = RegularGridInterpolator((maps.y, maps.x), values,
+                                                   bounds_error=False, fill_value=None)
+            total[..., component] += interpolator(query)
+    return total / len(layers)
+
+
+def groundtruth_displacement(maps: "GroundTruthMaps", bottom_layers: list[int],
+                             top_layers: list[int], theta_deg: float,
+                             xy_structure: np.ndarray) -> np.ndarray:
+    """(2, …) U = (R − 1) r + ū_t(r) − R ū_b(r) at the points (structure frame), with ū the
+    mean in-plane 2c displacement of the given layers. The rigid term is evaluated at the
+    unwrapped points (continuous), the displacements periodically."""
+    u_bottom = _mean_inplane_displacement(maps, bottom_layers, xy_structure)
+    u_top = _mean_inplane_displacement(maps, top_layers, xy_structure)
+    rigid = np.moveaxis(rigid_twist_displacement(xy_structure, theta_deg), 0, -1)
+    total = rigid + u_top - u_bottom @ rotation(theta_deg).T
+    return np.moveaxis(total, -1, 0)
+
+
+def groundtruth_displacements(maps: "GroundTruthMaps", xy_structure: np.ndarray) -> dict[str, np.ndarray]:
+    """The two references: "interface" (layers n_bottom − 1 and n_bottom) and "block_mean"
+    (all layers of each block)."""
+    info = maps.meta["structure_info"]
+    n_bottom, n_top = int(info["n_bottom"]), int(info["n_top"])
+    theta = float(info["theta_actual"])
+    bottom, top = list(range(n_bottom)), list(range(n_bottom, n_bottom + n_top))
+    return {
+        "interface": groundtruth_displacement(maps, [bottom[-1]], [top[0]], theta, xy_structure),
+        "block_mean": groundtruth_displacement(maps, bottom, top, theta, xy_structure),
+    }
+
+
+def align_to_reference(u: np.ndarray, reference: np.ndarray,
+                       lattice: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
+    """Fix the gauge of `u` (2, …) against `reference` (2, …): the sign s ∈ {+1, −1} and the
+    constant shift U₀ (circular mean of the difference in lattice coordinates) minimising the
+    rms of s·U + U₀ − reference modulo `lattice` (rows). Returns the aligned field — the
+    reference plus the minimal-image difference — and {"sign", "shift_A", "rms_A"}."""
+    lattice = np.asarray(lattice, float)
+    inverse = np.linalg.inv(lattice)
+    reference_points = np.moveaxis(np.asarray(reference, float), 0, -1).reshape(-1, 2)
+    best = None
+    for sign in (1, -1):
+        difference = sign * np.moveaxis(np.asarray(u, float), 0, -1).reshape(-1, 2) - reference_points
+        fractional = difference @ inverse
+        mean = np.angle(np.mean(np.exp(2j * np.pi * fractional), axis=0)) / (2 * np.pi)
+        residual = fractional - mean
+        residual -= np.round(residual)
+        residual_A = residual @ lattice
+        rms = float(np.sqrt(np.mean(np.sum(residual_A ** 2, axis=1))))
+        if best is None or rms < best[0]:
+            best = (rms, sign, -(mean @ lattice), residual_A)
+    rms, sign, shift, residual_A = best
+    aligned = np.moveaxis((reference_points + residual_A).reshape(np.moveaxis(reference, 0, -1).shape), -1, 0)
+    return aligned, {"sign": int(sign), "shift_A": [float(v) for v in shift], "rms_A": rms}
+
+
+def compare(aligned: np.ndarray, reference: np.ndarray, rigid: np.ndarray, a_A: float) -> dict[str, float]:
+    """Error statistics of an aligned field against a reference (both (2, …), Å):
+    rms and 95th percentile of |U − U_ref|, the rms of the reference's reconstruction part
+    (U_ref − rigid twist, minus its mean: what a rigid-twist model misses after its own best
+    shift) and the ratio of the two (< 1: the fit resolves part of the reconstruction)."""
+    error = np.linalg.norm(np.asarray(aligned) - np.asarray(reference), axis=0)
+    reconstruction = (np.asarray(reference) - np.asarray(rigid)).reshape(2, -1)
+    reconstruction = reconstruction - reconstruction.mean(axis=1, keepdims=True)
+    signal = float(np.sqrt(np.mean(np.sum(reconstruction ** 2, axis=0))))
+    rms = float(np.sqrt(np.mean(error ** 2)))
+    return {"rms_A": rms, "p95_A": float(np.percentile(error, 95)), "rms_over_a": rms / a_A,
+            "reconstruction_rms_A": signal,
+            "error_over_reconstruction": rms / signal if signal > 1e-12 else None}
+
+
+# --- driver-level ------------------------------------------------------------------------------
+
+def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
+    """Steps 1–5 of the module docstring; writes ``bragg_fit.npz`` (data contract §4) and
+    ``summary.json`` (config echo, disk table, fit history, comparison numbers) in the run
+    directory and returns the summary."""
+    from wse2_4dstem.config import to_dict
+
+    if cfg.background not in BACKGROUNDS:
+        raise ValueError(f"unknown background {cfg.background!r} (use one of {BACKGROUNDS})")
+    scan = load_scan(cfg.run)
+    a = lattice_constant(scan.structure_info)
+    theta = float(scan.structure_info["theta_actual"])
+    disks = bragg_disks(a, theta, scan.frame, cfg.families)
+    radius = scan.semiangle_mrad * 1e-3 / scan.wavelength_A
+
+    masks = disk_masks(disks, scan.kx, scan.ky, radius, cfg.region)
+    between = background_masks(disks, scan.kx, scan.ky, radius, cfg.region)
+    signal = integrate_disks(scan.patterns, masks)
+    diffuse = integrate_disks(scan.patterns, between) * (masks.sum(axis=(1, 2)) / between.sum(axis=(1, 2)))[:, None, None]
+    background = diffuse if cfg.background == "between_spots" else np.zeros_like(signal)
+    intensity = signal - background
+    if (intensity.mean(axis=(1, 2)) <= 0).any():
+        raise ValueError("a disk has no intensity above the background — check the disk positions")
+    disk_over_background = signal.mean(axis=(1, 2)) / diffuse.mean(axis=(1, 2))
+    if (disk_over_background < 2).any():
+        warnings.warn(f"some predicted disks are barely brighter than the regions between the "
+                      f"spots (ratios {np.round(disk_over_background, 2).tolist()}): check the "
+                      f"disk geometry", stacklevel=2)
+
+    points = grid_points(scan.x, scan.y)
+    xy_structure = to_structure(points, scan.frame)
+    rigid_structure = rigid_twist_displacement(xy_structure, theta)           # (2, nx, ny)
+    rigid_scan = np.moveaxis(to_scan_frame(np.moveaxis(rigid_structure, 0, -1), scan.frame), -1, 0)
+    fit = fit_displacement(intensity, disks.g_top, rigid_scan, cfg)
+    u_structure = np.moveaxis(to_structure(np.moveaxis(fit.u, 0, -1), scan.frame), -1, 0)
+
+    summary: dict[str, Any] = {
+        "schema_version": BRAGG_SCHEMA_VERSION,
+        "run": str(cfg.run), "groundtruth": str(cfg.groundtruth), "config": to_dict(cfg),
+        "a_A": a, "theta_deg": theta, "semiangle_mrad": scan.semiangle_mrad,
+        "disks": [{"family": family, "g_top": [float(v) for v in gt],
+                   "splitting_mrad": float(np.linalg.norm(gt - gb) * scan.wavelength_A * 1e3),
+                   "pixels": int(count), "disk_over_background": float(ratio),
+                   "A": float(p[0]), "B": float(p[1]), "C": float(p[2])}
+                  for family, gb, gt, count, ratio, p in zip(disks.family, disks.g_bottom, disks.g_top,
+                                                             masks.sum(axis=(1, 2)), disk_over_background,
+                                                             fit.params)],
+        "fit": {"iterations": len(fit.history), "last_change_A": fit.history[-1] if fit.history else None,
+                "residual_rms": float(np.sqrt(np.mean(fit.residual ** 2)))},
+    }
+    extra: dict[str, np.ndarray] = {"u_rigid_structure": rigid_structure}
+    if cfg.groundtruth:
+        from wse2_4dstem.groundtruth.fields import load_maps
+
+        maps = load_maps(cfg.groundtruth)
+        a_2c = maps.meta["structure_info"].get("a_used")
+        if a_2c is not None and abs(float(a_2c) - a) > 1e-3 * a:
+            warnings.warn(f"lattice constant differs: 4a cell gives {a:.5f} Å, 2c has {a_2c} Å", stacklevel=2)
+        theta_2c = float(maps.meta["structure_info"]["theta_actual"])
+        if abs(theta_2c - theta) > 1e-6:
+            raise ValueError(f"2c structure has θ = {theta_2c}°, the 4a run {theta}°: not the same structure")
+        lattice = top_lattice(a, theta)
+        references = groundtruth_displacements(maps, xy_structure)
+        summary["comparison"] = {}
+        for name, reference in references.items():
+            aligned, gauge = align_to_reference(u_structure, reference, lattice)
+            summary["comparison"][name] = {**compare(aligned, reference, rigid_structure, a), "gauge": gauge}
+            extra[f"u_groundtruth__{name}"] = reference
+            extra[f"u_aligned__{name}"] = aligned
+    save_fit(run.path("bragg_fit.npz"), scan, disks, intensity, fit, background, u_structure,
+             xy_structure, extra=extra, meta=summary)
+    run.write_json("summary.json", summary)
+    return summary
+
+
+def save_fit(path: str | Path, scan: ScanData, disks: DiskSet, intensity: np.ndarray,
+             fit: FitResult, background: np.ndarray, u_structure: np.ndarray,
+             xy_structure: np.ndarray, extra: dict[str, np.ndarray] | None = None,
+             meta: dict | None = None) -> Path:
+    """``bragg_fit.npz``: see docs/data_contracts.md §4."""
+    path = Path(path).with_suffix(".npz")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "x": scan.x, "y": scan.y, "xy_structure": xy_structure,
+        "family": np.asarray(disks.family), "g_bottom": disks.g_bottom, "g_top": disks.g_top,
+        "intensity": intensity, "background": background, "params": fit.params,
+        "u": fit.u, "u_structure": u_structure, "residual": fit.residual,
+        "meta": json.dumps(meta or {}, default=float),
+    }
+    payload.update(extra or {})
+    np.savez_compressed(path, **payload)
+    return path
+
+
+def load_fit(path: str | Path) -> dict[str, Any]:
+    """`save_fit` output as a dict, ``meta`` parsed."""
+    data = np.load(Path(path).with_suffix(".npz"), allow_pickle=False)
+    out: dict[str, Any] = {key: data[key] for key in data.files if key != "meta"}
+    out["meta"] = json.loads(str(data["meta"]))
+    return out
