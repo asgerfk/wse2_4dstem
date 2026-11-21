@@ -44,7 +44,7 @@ AVOGADRO = 6.02214076e23
 @dataclass
 class MembraneConfig:
     """Amorphous SiNx support under the flake, as randomly packed Si and N atoms."""
-    thickness_A: float = 200.0         # TODO(4a): the real window thickness (ask the supervisor)
+    thickness_A: float = 200.0         # the samples' SiNx windows are 20 nm
     density_g_cm3: float = 3.0         # low-stress LPCVD SiNx ≈ 2.9–3.1. TODO(4a): reference
     composition: dict[str, float] = field(default_factory=lambda: {"Si": 3.0, "N": 4.0})  # atom ratio
     gap_A: float = 3.0                 # top of the membrane → bottom Se plane (same as the substrate wall)

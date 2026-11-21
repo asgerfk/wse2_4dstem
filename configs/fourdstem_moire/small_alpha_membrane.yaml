@@ -2,7 +2,7 @@
 # relaxed on the substrate (relax/substrate.yaml), whose wall gap matches membrane.gap_A.
 extends: fourdstem_moire/small_alpha.yaml
 membrane:
-  thickness_A: 200               # TODO(4a): real window thickness
+  thickness_A: 200               # 20 nm SiNx window (confirmed with the supervisor, 2026-11-21)
   density_g_cm3: 3.0
   composition: {Si: 3.0, N: 4.0}
   gap_A: 3.0
