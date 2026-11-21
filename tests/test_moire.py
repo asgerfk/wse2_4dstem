@@ -79,15 +79,18 @@ def test_membrane_has_the_requested_density_composition_and_spacing():
     assert np.array_equal(again.positions, slab.positions)
 
 
-def test_zero_thickness_membrane_is_the_same_flake_without_membrane_atoms(ortho):
-    """Membrane-free references (moire_4dstem_series.sh MEMBRANE=0) use thickness 0: the flake
-    must be turned over and placed exactly as in the membrane run (same in-plane frame, same
-    atom order for the frozen-phonon draws), with no membrane atoms."""
-    real = moire.assemble(ortho, moire.MembraneConfig(thickness_A=20.0))
-    empty = moire.assemble(ortho, moire.MembraneConfig(thickness_A=0.0))
+@pytest.mark.parametrize("side", ["exit", "entrance"])
+def test_zero_thickness_membrane_is_the_same_flake_without_membrane_atoms(ortho, side):
+    """Membrane-free references (moire_4dstem_series.sh MEMBRANE=0 [SIDE=entrance]) use
+    thickness 0: the flake must be oriented and placed exactly as in the membrane run of the
+    same side (same in-plane frame, same atom order for the frozen-phonon draws), with no
+    membrane atoms."""
+    real = moire.assemble(ortho, moire.MembraneConfig(thickness_A=20.0, side=side))
+    empty = moire.assemble(ortho, moire.MembraneConfig(thickness_A=0.0, side=side))
     flake = np.asarray(real.arrays[LAYER]) >= 0
 
-    assert len(empty) == len(ortho) and empty.info["flipped_about_x"]
+    assert len(empty) == len(ortho)
+    assert empty.info["flipped_about_x"] == real.info["flipped_about_x"] == (side == "exit")
     assert (np.asarray(empty.arrays[LAYER]) >= 0).all()
     assert np.array_equal(empty.get_chemical_symbols(), np.asarray(real.get_chemical_symbols())[flake])
     assert flake[:len(ortho)].all()                       # flake first: same phonon draws per atom

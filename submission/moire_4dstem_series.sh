@@ -24,6 +24,10 @@
 #                 flake is still turned over for side 'exit' and keeps its atom order (same
 #                 frame, scan and pattern grid, same phonon draws); named <case>_a<α>_nomem.
 #                 A plain small_alpha.yaml run would not be turned over (maps mirrored in y).
+#   SIDE=entrance membrane on the beam-entrance side (the sample mounted the other way up: beam
+#                 → SiNx → bottom block → top block; default 'exit': top → bottom → SiNx). The
+#                 flake is then not turned over, so compare with MEMBRANE=0 SIDE=entrance runs,
+#                 not with the exit references. Runs are named <case>_a<α>_entr[_nomem].
 #   QUEUE=...     GPU queue for the 04a jobs (default: the site's queue_gpu)
 #   DATA=...      data root to read (default: the site's data_root)
 #
@@ -36,6 +40,7 @@ DRY=${DRY:-0}
 ALPHAS=${ALPHAS:-1 1.5 2}
 WALL=${WALL:-01:00}
 MEMBRANE=${MEMBRANE:-1}
+SIDE=${SIDE:-exit}
 QUEUE=${QUEUE:-}
 DATA=${DATA:-$(python -c "from wse2_4dstem.sites import load_site; print(load_site('$SITE').data_path().as_posix())")}
 BASE=twisted/example_2p2_antiparallel_2deg.yaml
@@ -43,6 +48,11 @@ ADHESION=0.2
 SCAN_CONFIG=fourdstem_moire/small_alpha_membrane.yaml
 if [ "$MEMBRANE" = 0 ]; then SUFFIX=_nomem; EXTRA_SET="--set membrane.thickness_A=0"
 else SUFFIX=; EXTRA_SET=; fi
+case "$SIDE" in
+    exit) ;;
+    entrance) SUFFIX="_entr$SUFFIX"; EXTRA_SET="--set membrane.side=entrance $EXTRA_SET" ;;
+    *) echo "SIDE must be exit or entrance, got '$SIDE'" >&2; exit 1 ;;
+esac
 
 cases() {   # one line per case: relax_name structure_name n_per_block theta
     local n theta structure
