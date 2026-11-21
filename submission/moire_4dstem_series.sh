@@ -19,7 +19,11 @@
 #   SITE=...      site (default dtu_hpc; GPU jobs switch to its gpu_site)
 #   CASES="..."   only these relax names (any 02b run name, e.g. a free-standing par_1p1_3deg)
 #   ALPHAS="..."  only these convergence semi-angles in mrad (default "1 1.5 2")
-#   WALL=hh:mm    walltime of the 04a jobs (default 04:00)
+#   WALL=hh:mm    walltime of the 04a jobs (default 01:00; the runs took 0.5–4 min on an A100)
+#   MEMBRANE=0    reference scans without the SiNx: the membrane config with thickness 0, so the
+#                 flake is still turned over for side 'exit' and keeps its atom order (same
+#                 frame, scan and pattern grid, same phonon draws); named <case>_a<α>_nomem.
+#                 A plain small_alpha.yaml run would not be turned over (maps mirrored in y).
 #   QUEUE=...     GPU queue for the 04a jobs (default: the site's queue_gpu)
 #   DATA=...      data root to read (default: the site's data_root)
 #
@@ -30,12 +34,15 @@ set -euo pipefail
 SITE=${SITE:-dtu_hpc}
 DRY=${DRY:-0}
 ALPHAS=${ALPHAS:-1 1.5 2}
-WALL=${WALL:-04:00}
+WALL=${WALL:-01:00}
+MEMBRANE=${MEMBRANE:-1}
 QUEUE=${QUEUE:-}
 DATA=${DATA:-$(python -c "from wse2_4dstem.sites import load_site; print(load_site('$SITE').data_path().as_posix())")}
 BASE=twisted/example_2p2_antiparallel_2deg.yaml
 ADHESION=0.2
 SCAN_CONFIG=fourdstem_moire/small_alpha_membrane.yaml
+if [ "$MEMBRANE" = 0 ]; then SUFFIX=_nomem; EXTRA_SET="--set membrane.thickness_A=0"
+else SUFFIX=; EXTRA_SET=; fi
 
 cases() {   # one line per case: relax_name structure_name n_per_block theta
     local n theta structure
@@ -99,14 +106,14 @@ scan() {
         relaxed=$(latest relax "$name")
         if [ -z "$relaxed" ] || [ ! -f "$relaxed/relaxed.extxyz" ]; then echo "[wait] $name: not relaxed yet"; continue; fi
         for alpha in $ALPHAS; do
-            run="${name}_a${alpha/./p}"
+            run="${name}_a${alpha/./p}${SUFFIX}"
             done_dir=$(latest fourdstem_moire "$run")
             if [ -n "$done_dir" ] && [ -f "$done_dir/images.npz" ]; then echo "[skip] $run: done"; continue; fi
             if queued "4a_$run"; then echo "[skip] $run: job queued or running"; continue; fi
             run_or_print python scripts/submit.py scripts/04a_fourdstem_moire.py "$SCAN_CONFIG" \
                 --gpus 1 --cores 4 --mem 8 --walltime "$WALL" --site "$SITE" "${queue_args[@]}" \
                 --name "4a_$run" \
-                --driver-args "--set structure=$relaxed/relaxed.extxyz --set probe.semiangle_mrad=$alpha --set 'detector.virtual.bf=[0.0,$alpha]' --name $run" \
+                --driver-args "--set structure=$relaxed/relaxed.extxyz --set probe.semiangle_mrad=$alpha --set 'detector.virtual.bf=[0.0,$alpha]' $EXTRA_SET --name $run" \
                 --submit
         done
     done < <(selected)
@@ -117,7 +124,7 @@ status() {
         relaxed=$(r=$(latest relax "$name"); [ -n "$r" ] && [ -f "$r/relaxed.extxyz" ] && echo yes || echo -)
         line=$(printf "%-22s relaxed %-4s" "$name" "$relaxed")
         for alpha in $ALPHAS; do
-            d=$(latest fourdstem_moire "${name}_a${alpha/./p}")
+            d=$(latest fourdstem_moire "${name}_a${alpha/./p}${SUFFIX}")
             state=-; [ -n "$d" ] && state=started; [ -n "$d" ] && [ -f "$d/images.npz" ] && state=done
             line+=$(printf "  α=%-4s %-7s" "$alpha" "$state")
         done

@@ -79,6 +79,25 @@ def test_membrane_has_the_requested_density_composition_and_spacing():
     assert np.array_equal(again.positions, slab.positions)
 
 
+def test_zero_thickness_membrane_is_the_same_flake_without_membrane_atoms(ortho):
+    """Membrane-free references (moire_4dstem_series.sh MEMBRANE=0) use thickness 0: the flake
+    must be turned over and placed exactly as in the membrane run (same in-plane frame, same
+    atom order for the frozen-phonon draws), with no membrane atoms."""
+    real = moire.assemble(ortho, moire.MembraneConfig(thickness_A=20.0))
+    empty = moire.assemble(ortho, moire.MembraneConfig(thickness_A=0.0))
+    flake = np.asarray(real.arrays[LAYER]) >= 0
+
+    assert len(empty) == len(ortho) and empty.info["flipped_about_x"]
+    assert (np.asarray(empty.arrays[LAYER]) >= 0).all()
+    assert np.array_equal(empty.get_chemical_symbols(), np.asarray(real.get_chemical_symbols())[flake])
+    assert flake[:len(ortho)].all()                       # flake first: same phonon draws per atom
+    assert np.allclose(empty.cell[:2], real.cell[:2])
+    # same in-plane positions; z only differs by the shift that puts vacuum under the lowest atom
+    shift = real.positions[flake, 2] - empty.positions[:, 2]
+    assert np.allclose(empty.positions[:, :2], real.positions[flake, :2])
+    assert np.allclose(shift, shift[0])
+
+
 @pytest.mark.parametrize("side", ["exit", "entrance"])
 def test_membrane_sits_one_gap_beside_the_bottom_layer(ortho, side):
     cfg = moire.MembraneConfig(thickness_A=10.0, gap_A=3.0, side=side)
