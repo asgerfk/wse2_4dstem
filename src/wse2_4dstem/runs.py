@@ -144,17 +144,29 @@ def git_state(repo: Path = REPO_ROOT) -> dict[str, Any]:
 def package_versions(
     names: tuple[str, ...] = ("wse2_4dstem", "abtem", "ase", "numpy", "scipy", "zarr", "cupy"),
 ) -> dict[str, str | None]:
-    """Installed versions of the given packages (None if missing)."""
+    """Installed versions of the given packages (None if missing).
+
+    Names are import names; when the distribution is called something else (``cupy`` is
+    installed as ``cupy-cuda12x``, ``yaml`` as ``PyYAML``) it is looked up from the import name.
+    """
     from importlib import metadata
 
+    distributions: dict[str, list[str]] | None = None
     versions: dict[str, str | None] = {}
     for name in names:
         try:
             versions[name] = metadata.version(name)
+            continue
         except metadata.PackageNotFoundError:
-            if name == "wse2_4dstem":                      # running from src/ without an install
-                from wse2_4dstem import __version__
-                versions[name] = f"{__version__} (not installed)"
-            else:
-                versions[name] = None
+            pass
+        if distributions is None:
+            distributions = metadata.packages_distributions()
+        found = distributions.get(name, [])
+        if found:
+            versions[name] = metadata.version(found[0])
+        elif name == "wse2_4dstem":                        # running from src/ without an install
+            from wse2_4dstem import __version__
+            versions[name] = f"{__version__} (not installed)"
+        else:
+            versions[name] = None
     return versions

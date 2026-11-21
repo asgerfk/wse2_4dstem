@@ -9,8 +9,8 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 > (`submission/reconstruction_series.sh`: 1+1 at 0.5–3°, N+N at 1° for N ≤ 6, both interfaces).
 > Relaxation can also free the in-plane cell (`protocol.fix_inplane_cell: false`) and put the
 > flake on a SiNₓ membrane (`relax/substrate.yaml`, a calibrated 9-3 wall); both are tested
-> but not yet run on the HPC. GPU jobs have a check job (`00_gpu_check.py`) that has not run
-> yet. `CLAUDE.md` has the conventions and the physics notes.
+> but not yet run on the HPC. GPU jobs run on the DTU A100s (`00_gpu_check.py` passed
+> 2026-11-21). `CLAUDE.md` has the conventions and the physics notes.
 
 ## Tasks
 
@@ -154,7 +154,10 @@ the same 4D-STEM scans (multislice and PRISM) on the CPU and the GPU, writes
 python scripts/submit.py scripts/00_gpu_check.py gpu_check/default.yaml --gpus 1 --walltime 0:30 --submit
 ```
 
-Not yet run on the cluster.
+First run (2026-11-21, gpua100, A100 80 GB, CuPy 14.2, commit 5bb6a0d): passed. Max relative
+CPU–GPU difference 4.6e-5 (multislice) and 7.3e-6 (PRISM), within the 1e-4 tolerance; the
+whole job took 3.5 min. The 3–5× speed-up against the job's 4 CPU cores is for these tiny
+scans and says little about the moiré runs.
 
 ### Building LAMMPS
 

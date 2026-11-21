@@ -103,3 +103,11 @@ def test_configure_device_records_the_device_actually_used(site):
     finally:
         configure_device(site)                    # leave abTEM on the CPU for later tests
     assert load_json(run.run_dir / "run.json")["device"] == "cpu"
+
+
+def test_package_versions_finds_distributions_by_import_name():
+    """`yaml` is installed as PyYAML (like `cupy` as cupy-cuda12x): the version must still be found."""
+    import yaml
+
+    assert package_versions(("yaml", "no_such_package_xyz")) == {
+        "yaml": yaml.__version__, "no_such_package_xyz": None}
