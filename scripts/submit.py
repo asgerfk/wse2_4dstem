@@ -31,6 +31,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--walltime", default=None, help="hh:mm (default: site)")
     p.add_argument("--mem", type=int, default=None, help="GB per core (default: site)")
     p.add_argument("--name", default=None, help="job name (default: driver + config stem)")
+    p.add_argument("--queue", default=None,
+                   help="LSF queue for this job (default: the site's queue_cpu / queue_gpu)")
     p.add_argument("--site", default="dtu_hpc")
     p.add_argument("--submit", action="store_true", help="actually call bsub")
     return p.parse_args(argv)
@@ -46,7 +48,7 @@ def main(argv: list[str] | None = None) -> None:
 
     spec = JobSpec(name=name, template=template, command=command,
                    n_cores=args.cores, walltime=args.walltime, mem_per_core_gb=args.mem,
-                   n_gpus=n_gpus)
+                   n_gpus=n_gpus, queue=args.queue)
     submit(render_job(spec, site), workdir=None, dry_run=not args.submit)
 
 

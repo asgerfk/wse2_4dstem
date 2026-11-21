@@ -22,9 +22,11 @@ lsf:
     - gcc/12.3.0-binutils-2.40
     - mpi/4.1.5-gcc-12.3.0-binutils-2.40
   queue_cpu: hpc
-  # gpuh100 (80 GB) had the shortest queue on 2026-11-02; others: gpua100, gpul40s, gpua40, gpua10, gpuv100
-  queue_gpu: gpuh100
-  cuda_module: cuda/12.4   # H100 needs CUDA >= 11.8; install cupy-cuda12x in the venv
+  # s234448 cannot submit to gpuh100 ("User cannot use the queue", 2026-11-21). Open to it
+  # (`bqueues -u $USER`): gpua100, gpul40s, gpua40, gpua10, gpuv100 (+ interactive gpua100i,
+  # gpuv100i). Another queue for one job: submit.py --queue.
+  queue_gpu: gpua100
+  cuda_module: cuda/12.4   # CuPy's CUDA 12.x build (cupy-cuda12x); fine for A100/L40S/A40/A10/V100
   gpu_site: dtu_hpc_gpu    # submit.py renders --gpus jobs with this site (device: gpu)
   mem_per_core_gb: 4
   walltime: "12:00"

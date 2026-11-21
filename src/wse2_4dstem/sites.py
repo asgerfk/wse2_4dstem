@@ -30,7 +30,7 @@ class LSFDefaults:
                                        # brings its own python3, which clashes with a different
                                        # python3 module, so those jobs often need their own venv.
     queue_cpu: str = "hpc"
-    queue_gpu: str | None = None                  # a `bqueues` name, e.g. gpuh100
+    queue_gpu: str | None = None                  # a `bqueues` name, e.g. gpua100
     cuda_module: str | None = None                # loaded by the GPU job template; must match CuPy's CUDA 12.x build
     gpu_site: str | None = None                   # site used for --gpus jobs (one with device: gpu);
                                                   # None → this site is used as it is

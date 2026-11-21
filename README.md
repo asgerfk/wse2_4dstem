@@ -128,8 +128,9 @@ avoids retyping it.
   it to a work area once one is available.
 - LAMMPS is a private build, `~/opt/lammps/bin/lmp`. LAMMPS jobs also load
   `gcc/12.3.0-binutils-2.40` and `mpi/4.1.5-gcc-12.3.0-binutils-2.40` (`lammps_modules_extra`).
-- `queue_cpu: hpc`. `queue_gpu: gpuh100` with `cuda_module: cuda/12.4`; other GPU queues
-  are `gpua100`, `gpul40s`, `gpua40`, `gpua10`, `gpuv100` (see `bqueues`).
+- `queue_cpu: hpc`. `queue_gpu: gpua100` with `cuda_module: cuda/12.4`; the account can also use
+  `gpul40s`, `gpua40`, `gpua10`, `gpuv100` (`bqueues -u $USER`), but not `gpuh100`.
+  `submit.py --queue <name>` picks another queue for one job.
 
 Never run the heavy drivers on a login node — render a job script and submit it:
 
