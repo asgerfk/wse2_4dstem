@@ -126,9 +126,8 @@ avoids retyping it.
 
 `configs/sites/dtu_hpc.yaml` holds the cluster settings (checked 2026-11-02):
 
-- `data_root` is an **absolute** path (`$HOME` and `~` are not expanded). It is in the home
-  directory because `/work3` has no folder for the s-number account; home is ~30 GB, so move
-  it to a work area once one is available.
+- `data_root` is an **absolute** path (`$HOME` and `~` are not expanded):
+  `/work3/s234448/wse2_data` (300 GB scratch, no backup). See "Storage on the cluster".
 - LAMMPS is a private build, `~/opt/lammps/bin/lmp`. LAMMPS jobs also load
   `gcc/12.3.0-binutils-2.40` and `mpi/4.1.5-gcc-12.3.0-binutils-2.40` (`lammps_modules_extra`).
 - `queue_cpu: hpc`. `queue_gpu: gpua100` with `cuda_module: cuda/12.4`; the account can also use
@@ -161,6 +160,23 @@ First run (2026-11-21, gpua100, A100 80 GB, CuPy 14.2, commit 5bb6a0d): passed. 
 CPU–GPU difference 4.6e-5 (multislice) and 7.3e-6 (PRISM), within the 1e-4 tolerance; the
 whole job took 3.5 min. The 3–5× speed-up against the job's 4 CPU cores is for these tiny
 scans and says little about the moiré runs.
+
+### Storage on the cluster
+
+Results go to `/work3/s234448/wse2_data` (granted 2026-11-21): 300 GB of scratch with **no
+backup**, meant for living data, and lost when the DTU affiliation ends. Home is ~30 GB with
+backup. The 4D patterns (`*/patterns.zarr`, 0.1–0.45 GB per moiré run) are most of the volume
+and can be regenerated from `run.json` (config + commit); everything else — relaxed
+structures, ground-truth maps, summaries, images — is small (~0.65 GB on 2026-11-21) and goes
+to home as a backup after each batch of runs:
+
+```bash
+rsync -a --exclude='*.zarr' /work3/s234448/wse2_data/ ~/wse2_data_backup/
+getquota_work3.sh                     # scratch usage
+```
+
+`~/wse2_data` is a symlink to the scratch folder, so the absolute `/zhome/...` paths that older
+`run.json` files and job arguments contain still resolve.
 
 ### Building LAMMPS
 

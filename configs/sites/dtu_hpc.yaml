@@ -1,8 +1,11 @@
 # Site → wse2_4dstem.sites.Site. LSF defaults mirror the BSc submission/submit_*.sh scripts.
 name: dtu_hpc
-# Absolute path (no $HOME expansion). /work3 has no folder for s234448 (checked 2026-11-02);
-# home is ~30 GB, so move this to a work area once one is available.
-data_root: /zhome/01/c/206219/wse2_data
+# Absolute path (no $HOME expansion). Scratch area granted 2026-11-21: 300 GB, NO backup,
+# meant for living data, lost when the DTU affiliation ends (getquota_work3.sh shows usage).
+# Until then data lived in /zhome/01/c/206219/wse2_data (home, ~30 GB), now a symlink to
+# this folder so absolute paths in older run.json files still resolve. Back up everything but
+# the 4D patterns to home: README "Storage on the cluster".
+data_root: /work3/s234448/wse2_data
 n_threads: null            # inside jobs: $LSB_DJOB_NUMPROC
 device: cpu
 lammps_cmd: mpirun -np {n} ~/opt/lammps/bin/lmp   # private build (none of the modules has INTERLAYER)
