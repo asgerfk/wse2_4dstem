@@ -32,6 +32,8 @@ class LSFDefaults:
     queue_cpu: str = "hpc"
     queue_gpu: str | None = None                  # a `bqueues` name, e.g. gpuh100
     cuda_module: str | None = None                # loaded by the GPU job template; must match CuPy's CUDA 12.x build
+    gpu_site: str | None = None                   # site used for --gpus jobs (one with device: gpu);
+                                                  # None → this site is used as it is
     mem_per_core_gb: int = 4
     walltime: str = "12:00"                       # hh:mm
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wse2_4dstem.config import REPO_ROOT
-from wse2_4dstem.sites import Site
+from wse2_4dstem.sites import Site, load_site
 
 TEMPLATE_DIR = REPO_ROOT / "submission" / "templates"
 
@@ -27,6 +27,37 @@ class JobSpec:
     n_gpus: int = 0
     venv: str | None = None             # overrides the site's venv for this job
     env: dict[str, str] = field(default_factory=dict)
+
+
+GPU_TEMPLATE = "gpu_abtem"
+
+
+def resolve_gpu_job(template: str | None, n_gpus: int, site: Site) -> tuple[str, int, Site]:
+    """Make template, GPU count and site consistent; return ``(template, n_gpus, site)``.
+
+    - ``n_gpus > 0`` and no template given → the GPU template.
+    - ``n_gpus > 0`` with a CPU template, or the GPU template with ``n_gpus == 0`` → ValueError
+      (a GPU allocation that the job would never use, or ``-gpu num=0``).
+    - A GPU job on a site with ``lsf.gpu_site`` set → that site is loaded and returned instead,
+      so the job's ``WSE2_4DSTEM_SITE`` has ``device: gpu``. Raises if the resolved site still
+      has ``device: cpu``.
+    - CPU jobs: ``template or "cpu_python"``, `site` unchanged.
+    """
+    if n_gpus < 0:
+        raise ValueError(f"n_gpus must be >= 0, got {n_gpus}")
+    if n_gpus == 0:
+        if template == GPU_TEMPLATE:
+            raise ValueError(f"template '{GPU_TEMPLATE}' needs --gpus >= 1")
+        return template or "cpu_python", 0, site
+
+    if template not in (None, GPU_TEMPLATE):
+        raise ValueError(f"--gpus {n_gpus} with template '{template}': a CPU template would never "
+                         f"use the GPU (use '{GPU_TEMPLATE}' or drop --gpus)")
+    gpu_site = load_site(site.lsf.gpu_site) if site.lsf and site.lsf.gpu_site else site
+    if (gpu_site.device or "cpu").lower() != "gpu":
+        raise ValueError(f"GPU job on site '{gpu_site.name}', which has device: "
+                         f"{gpu_site.device} — set lsf.gpu_site in configs/sites/{site.name}.yaml")
+    return GPU_TEMPLATE, n_gpus, gpu_site
 
 
 def render_job(spec: JobSpec, site: Site) -> str:

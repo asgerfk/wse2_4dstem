@@ -90,4 +90,4 @@ def simulate_diffraction(
     )
     while len(patterns.shape) > 2:                       # frozen-phonon (and any other) ensemble axes
         patterns = patterns.mean(0)
-    return patterns.compute()
+    return patterns.compute().to_cpu()       # CuPy → NumPy on GPU runs; no-op on the CPU

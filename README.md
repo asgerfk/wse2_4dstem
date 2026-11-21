@@ -9,13 +9,14 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 > (`submission/reconstruction_series.sh`: 1+1 at 0.5–3°, N+N at 1° for N ≤ 6, both interfaces).
 > Relaxation can also free the in-plane cell (`protocol.fix_inplane_cell: false`) and put the
 > flake on a SiNₓ membrane (`relax/substrate.yaml`, a calibrated 9-3 wall); both are tested
-> but not yet run on the HPC. GPU jobs are configured but untested. `CLAUDE.md` has the
-> conventions and the physics notes.
+> but not yet run on the HPC. GPU jobs have a check job (`00_gpu_check.py`) that has not run
+> yet. `CLAUDE.md` has the conventions and the physics notes.
 
 ## Tasks
 
 | Step | Driver | What it does |
 |---|---|---|
+| 00 | `scripts/00_gpu_check.py` | CuPy on a GPU node; CPU vs GPU agreement of abTEM 4D-STEM scans and their wall times |
 | 1a | `scripts/01a_convergence.py` | Converge multislice parameters (sampling, slicing, frozen phonons) for WSe₂ → `configs/production/` |
 | 1b | `scripts/01b_fourdstem_basic.py` | 4D-STEM of single-orientation WSe₂ (monolayer, 2H stacks), small and large α |
 | 2a | `scripts/02a_build_twisted.py` | Twisted stack: N_bottom + N_top layers, twist θ, `parallel`/`antiparallel` interface |
@@ -140,10 +141,19 @@ python scripts/submit.py scripts/03a_tilt_series.py tilt/wse2_80kV.yaml --site d
 
 Drop `--submit` to print the job script instead. Logs are written to `logs/`.
 
-**GPU jobs (untested).** They need `pip install cupy-cuda12x` in the venv and the
-`gpu_abtem` template (`--template gpu_abtem --gpus 1`). The site's `device` is `cpu`, so a
-GPU job still runs abTEM on the CPU until a GPU site (`device: gpu`) is added; CuPy has not
-been checked on a GPU node yet.
+**GPU jobs.** `--gpus N` renders the `gpu_abtem` template and switches to the site named in
+`lsf.gpu_site` (`dtu_hpc_gpu`: same cluster, `device: gpu`), so abTEM runs on the GPU inside
+the job; `run.json` records the device actually used (`device`, `gpu`). Install CuPy once in
+the venv with `pip install -e ".[gpu]"` (`cupy-cuda12x`, matching `cuda_module: cuda/12.4`),
+then run the check job before any GPU production run — it compares CuPy's FFT with NumPy and
+the same 4D-STEM scans (multislice and PRISM) on the CPU and the GPU, writes
+`gpu_check/<run>/gpu_check.json` with the CPU/GPU times, and exits with 1 if anything disagrees:
+
+```bash
+python scripts/submit.py scripts/00_gpu_check.py gpu_check/default.yaml --gpus 1 --walltime 0:30 --submit
+```
+
+Not yet run on the cluster.
 
 ### Building LAMMPS
 

@@ -41,6 +41,14 @@ class Run:
         """Numpy-safe JSON dump inside the run directory (see `storage.save_json`)."""
         return save_json(self.path(relpath), obj)
 
+    def annotate(self, **fields: Any) -> None:
+        """Add top-level fields to run.json after the start (e.g. ``device="gpu"``)."""
+        if self.dry_run:
+            return
+        record = load_json(self.run_dir / "run.json")
+        record.update(fields)
+        save_json(self.run_dir / "run.json", record)
+
     def finish(self, status: str = "ok") -> None:
         """Record end time and status in run.json."""
         if self.dry_run:
@@ -134,7 +142,7 @@ def git_state(repo: Path = REPO_ROOT) -> dict[str, Any]:
 
 
 def package_versions(
-    names: tuple[str, ...] = ("wse2_4dstem", "abtem", "ase", "numpy", "scipy", "zarr"),
+    names: tuple[str, ...] = ("wse2_4dstem", "abtem", "ase", "numpy", "scipy", "zarr", "cupy"),
 ) -> dict[str, str | None]:
     """Installed versions of the given packages (None if missing)."""
     from importlib import metadata

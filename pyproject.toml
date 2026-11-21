@@ -22,6 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+gpu = ["cupy-cuda12x"]   # DTU HPC GPU nodes (CUDA 12.x module); checked by scripts/00_gpu_check.py
 # analysis = ["py4DSTEM"]   # added when the strain analysis starts
 
 [tool.setuptools.packages.find]

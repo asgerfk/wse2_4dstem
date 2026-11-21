@@ -25,5 +25,6 @@ lsf:
   # gpuh100 (80 GB) had the shortest queue on 2026-11-02; others: gpua100, gpul40s, gpua40, gpua10, gpuv100
   queue_gpu: gpuh100
   cuda_module: cuda/12.4   # H100 needs CUDA >= 11.8; install cupy-cuda12x in the venv
+  gpu_site: dtu_hpc_gpu    # submit.py renders --gpus jobs with this site (device: gpu)
   mem_per_core_gb: 4
   walltime: "12:00"

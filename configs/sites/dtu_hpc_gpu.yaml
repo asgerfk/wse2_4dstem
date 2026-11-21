@@ -1,0 +1,9 @@
+# Site → wse2_4dstem.sites.Site. Same cluster as dtu_hpc, but abTEM runs on the GPU.
+# scripts/submit.py switches to this site for --gpus jobs (dtu_hpc.yaml: lsf.gpu_site), so
+# WSE2_4DSTEM_SITE inside the job is dtu_hpc_gpu and configure_device() picks "gpu".
+# Needs cupy-cuda12x in the venv: pip install -e ".[gpu]" (checked by scripts/00_gpu_check.py).
+extends: sites/dtu_hpc.yaml
+name: dtu_hpc_gpu
+device: gpu
+lsf:
+  gpu_site: null           # already the GPU site

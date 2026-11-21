@@ -164,7 +164,7 @@ def simulate_scan(atoms: Atoms, material, cfg, start, end, gpts, *, run: "Run" |
     else:
         raise ValueError(f"unknown method {cfg.method!r} (use 'multislice' or 'prism')")
 
-    patterns = measurement.compute()
+    patterns = measurement.compute().to_cpu()    # CuPy → NumPy on GPU runs; no-op on the CPU
     while len(patterns.shape) > 4:               # any leftover ensemble axis (frozen phonons)
         patterns = patterns.mean(0)
     if cfg.detector.downsample_to:

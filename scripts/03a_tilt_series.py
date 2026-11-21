@@ -30,7 +30,7 @@ def main(argv: list[str] | None = None) -> None:
                     resume=args.refit, dry_run=args.dry_run)
     if args.dry_run:
         return
-    print(f"[device] {configure_device(run.site)}")
+    print(f"[device] {configure_device(run.site, run)}")
 
     if args.refit:
         data = load_json(run.path("intensities.json"), tuple_keys=True)

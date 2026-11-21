@@ -19,7 +19,7 @@ def main(argv: list[str] | None = None) -> None:
     run = start_run("convergence", cfg, name=default_run_name(args), site=args.site, dry_run=args.dry_run)
     if args.dry_run:
         return
-    print(f"[device] {configure_device(run.site)}")
+    print(f"[device] {configure_device(run.site, run)}")
     run_convergence(cfg, run)
     run.finish()
 

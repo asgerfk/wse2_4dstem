@@ -71,3 +71,34 @@ def test_gpu_job_loads_the_cuda_module_and_gpu_queue():
     script = render_job(JobSpec(name="x", template="gpu_abtem", command="true", n_gpus=1), site)
     assert f"#BSUB -q {site.lsf.queue_gpu}" in script
     assert f"module load {site.lsf.cuda_module}" in script
+
+
+def test_gpu_site_is_dtu_hpc_with_device_gpu():
+    cpu, gpu = load_site("dtu_hpc"), load_site("dtu_hpc_gpu")
+    assert cpu.device == "cpu" and gpu.device == "gpu"
+    assert cpu.lsf.gpu_site == "dtu_hpc_gpu" and gpu.lsf.gpu_site is None
+    assert gpu.lsf.queue_gpu == cpu.lsf.queue_gpu and gpu.data_root == cpu.data_root
+
+
+def test_gpus_switch_to_the_gpu_template_and_site():
+    from wse2_4dstem.hpc.lsf import resolve_gpu_job
+
+    template, n_gpus, site = resolve_gpu_job(None, 1, load_site("dtu_hpc"))
+    assert (template, n_gpus, site.name, site.device) == ("gpu_abtem", 1, "dtu_hpc_gpu", "gpu")
+    script = render_job(JobSpec(name="x", template=template, command="true", n_gpus=n_gpus), site)
+    assert "export WSE2_4DSTEM_SITE=dtu_hpc_gpu" in script
+
+
+def test_cpu_jobs_keep_the_cpu_site():
+    from wse2_4dstem.hpc.lsf import resolve_gpu_job
+
+    template, n_gpus, site = resolve_gpu_job(None, 0, load_site("dtu_hpc"))
+    assert (template, n_gpus, site.name) == ("cpu_python", 0, "dtu_hpc")
+
+
+@pytest.mark.parametrize("template, n_gpus", [("cpu_python", 1), ("cpu_mpi_lammps", 2), ("gpu_abtem", 0)])
+def test_inconsistent_gpu_requests_raise(template, n_gpus):
+    from wse2_4dstem.hpc.lsf import resolve_gpu_job
+
+    with pytest.raises(ValueError):
+        resolve_gpu_job(template, n_gpus, load_site("dtu_hpc"))

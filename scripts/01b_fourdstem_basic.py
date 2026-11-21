@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> None:
                     seed=cfg.potential.seed, dry_run=args.dry_run)
     if args.dry_run:
         return
-    print(f"[device] {configure_device(run.site)}")
+    print(f"[device] {configure_device(run.site, run)}")
 
     patterns = fourdstem.run_scan(atoms, cfg, run)
     images = fourdstem.virtual_images(patterns, cfg.detector.virtual)

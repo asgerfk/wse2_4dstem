@@ -1,0 +1,15 @@
+# → wse2_4dstem.sim.gpu_check.GPUCheckConfig (scripts/00_gpu_check.py)
+# CuPy + abTEM check on a GPU node: the same 4D-STEM scans on the CPU and the GPU must agree.
+# Both cases scan one unit cell; at a 0.5 Å step that is 7 × 12 = 84 positions.
+# CPU half on the (old, 2-core) laptop, 2026-11-21: multislice 132 s, PRISM at 60 Å 101 s
+# (PRISM at the 1b cell of 160 Å — 3216² grid, 8.5k atoms — had not finished after 35 min).
+cases:
+  fourdstem/monolayer_large_alpha.yaml:     # multislice, 25 mrad, 30 Å cell
+    - scan.step_A=0.5                       # 0.2 Å in 1b
+  fourdstem/monolayer_small_alpha.yaml:     # PRISM, 1.5 mrad
+    - scan.step_A=0.5                       # 0.25 Å in 1b
+    - structure.lateral_extent_A=60         # 160 Å in 1b
+fft_shape: [2048, 2048]
+fft_rtol: 1.0e-5
+pattern_rtol: 1.0e-4
+seed: 0

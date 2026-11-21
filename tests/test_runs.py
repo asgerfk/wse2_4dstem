@@ -75,3 +75,31 @@ def test_git_state_and_versions_are_readable():
     state = git_state()
     assert set(state) == {"commit", "branch", "dirty"}
     assert package_versions(("numpy",))["numpy"] is not None
+
+
+def test_annotate_adds_fields_to_run_json(site):
+    run = start_run("unit_test", StackSpec(), site=site)
+    run.annotate(device="cpu", gpu=None)
+    record = load_json(run.run_dir / "run.json")
+    assert record["device"] == "cpu" and record["gpu"] is None
+    assert record["config"]                       # the rest is untouched
+
+
+def test_configure_device_records_the_device_actually_used(site):
+    """A GPU site without CuPy falls back to the CPU — and run.json says so."""
+    pytest.importorskip("abtem")
+    from wse2_4dstem.sim import configure_device
+
+    try:
+        import cupy  # noqa: F401
+        pytest.skip("CuPy is installed: no fallback to test")
+    except ImportError:
+        pass
+    gpu_site = dataclasses.replace(site, device="gpu")
+    run = start_run("unit_test", StackSpec(), site=gpu_site)
+    try:
+        with pytest.warns(UserWarning, match="falling back to the CPU"):
+            assert configure_device(gpu_site, run) == "cpu"
+    finally:
+        configure_device(site)                    # leave abTEM on the CPU for later tests
+    assert load_json(run.run_dir / "run.json")["device"] == "cpu"
