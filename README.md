@@ -11,9 +11,10 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 > flake on a SiNₓ membrane (`relax/substrate.yaml`, a calibrated 9-3 wall); both have run on
 > the HPC (2026-11-16, 1+1 at 0.5° and 1°). GPU jobs run on the DTU A100s (`00_gpu_check.py` passed
 > 2026-11-21). The exploratory moiré 4D-STEM runs (parallel 1+1 and 6+6 at 2° and 3°,
-> relaxed on the substrate, 20 nm SiNₓ, α = 1–2 mrad) are set up in
-> `submission/moire_4dstem_series.sh` but have not run yet. `CLAUDE.md` has the conventions and
-> the physics notes.
+> relaxed on the substrate, 20 nm SiNₓ on either side and membrane-free references, α = 1–2 mrad;
+> `submission/moire_4dstem_series.sh` relax → scan → analyse) have run, and Bragg
+> interferometry (4b) recovers the 1+1 reconstruction but not yet the 6+6 one. `CLAUDE.md` has
+> the conventions and the physics notes.
 
 ## Tasks
 
