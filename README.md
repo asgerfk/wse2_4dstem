@@ -8,9 +8,12 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 > data. Relaxation (2b) and ground truth (2c) have run on the HPC for a reconstruction series
 > (`submission/reconstruction_series.sh`: 1+1 at 0.5–3°, N+N at 1° for N ≤ 6, both interfaces).
 > Relaxation can also free the in-plane cell (`protocol.fix_inplane_cell: false`) and put the
-> flake on a SiNₓ membrane (`relax/substrate.yaml`, a calibrated 9-3 wall); both are tested
-> but not yet run on the HPC. GPU jobs run on the DTU A100s (`00_gpu_check.py` passed
-> 2026-11-21). `CLAUDE.md` has the conventions and the physics notes.
+> flake on a SiNₓ membrane (`relax/substrate.yaml`, a calibrated 9-3 wall); both have run on
+> the HPC (2026-11-16, 1+1 at 0.5° and 1°). GPU jobs run on the DTU A100s (`00_gpu_check.py` passed
+> 2026-11-21). The exploratory moiré 4D-STEM runs (parallel 1+1 and 6+6 at 2° and 3°,
+> relaxed on the substrate, 20 nm SiNₓ, α = 1–2 mrad) are set up in
+> `submission/moire_4dstem_series.sh` but have not run yet. `CLAUDE.md` has the conventions and
+> the physics notes.
 
 ## Tasks
 

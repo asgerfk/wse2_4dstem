@@ -29,7 +29,7 @@ cases() {   # one line per case: name n_per_block theta interface
 }
 
 latest() {  # newest run directory of a task/name, or nothing
-    ls -d "$DATA/$1/$2_"* 2>/dev/null | tail -1 || true
+    ls -d "$DATA/$1/$2_"[0-9]* 2>/dev/null | tail -1 || true   # [0-9]: the timestamp, so <name>_sub0p2_* is not matched
 }
 
 queued() {  # is an LSF job with this name pending or running?
