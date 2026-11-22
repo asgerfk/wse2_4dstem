@@ -41,7 +41,8 @@
 #                 one per N and side (lib_par_<N>p<N>_<side>), from any finished scan of that N
 #                 and side — a library does not depend on θ, α or the membrane (normal incidence;
 #                 the flake is turned over for side exit with or without SiNx). LIB_WALL
-#                 (default 02:00) is its walltime.
+#                 (default 00:20) is its walltime; 4 cores × 1 GB. A 6+6 library took 94 s and
+#                 366 MB of host memory on an A100 (2026-11-22).
 #
 # Library model:  VARIANTS=all bash submission/moire_4dstem_series.sh library
 #                 VARIANTS=all MODEL=library JOB=1 bash submission/moire_4dstem_series.sh analyse
@@ -60,7 +61,7 @@ MEMBRANE=${MEMBRANE:-1}
 SIDE=${SIDE:-exit}
 QUEUE=${QUEUE:-}
 MODEL=${MODEL:-}
-LIB_WALL=${LIB_WALL:-02:00}
+LIB_WALL=${LIB_WALL:-00:20}
 DATA=${DATA:-$(python -c "from wse2_4dstem.sites import load_site; print(load_site('$SITE').data_path().as_posix())")}
 BASE=twisted/example_2p2_antiparallel_2deg.yaml
 ADHESION=0.2
@@ -194,7 +195,7 @@ library() {  # one GPU 4c job per N (of the selected cases) and side, from a fin
             if [ -z "$source" ]; then echo "[wait] $lib_name: no finished $side-side scan of an N=$n case"; continue; fi
             # an unfinished earlier build is not resumed here (a new run starts); use --resume by hand
             run_or_print python scripts/submit.py scripts/04c_bragg_library.py bragg_library/default.yaml \
-                --gpus 1 --cores 4 --mem 8 --walltime "$LIB_WALL" --site "$SITE" "${queue_args[@]}" \
+                --gpus 1 --cores 4 --mem 1 --walltime "$LIB_WALL" --site "$SITE" "${queue_args[@]}" \
                 --name "4c_$lib_name" \
                 --driver-args "--set run=$source --name $lib_name" --submit
         done
