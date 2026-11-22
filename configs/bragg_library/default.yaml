@@ -1,0 +1,10 @@
+# → wse2_4dstem.analysis.bragg_library.BraggLibraryConfig (scripts/04c_bragg_library.py)
+# Library of beam intensities vs interlayer shift, matching one 4a run (its N+N stack, frame
+# flip, energy, α and potential settings); set it with --set run=<4a run directory>.
+# One library serves every α of the same cell and side if aperture_samples is 1.
+run: ""
+shifts: 12                 # 12 × 12 shifts over the lattice cell (Fourier series up to the 6th harmonic)
+repeats: [8, 5]            # orthogonal cells per direction: 26 × 28 Å
+families: ["10", "11"]
+aperture_samples: 1        # 1 → normal incidence only
+n_frozen_phonons: null     # null → as in the 4a run

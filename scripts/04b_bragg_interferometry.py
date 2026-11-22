@@ -34,6 +34,10 @@ def main(argv: list[str] | None = None) -> None:
         print(f"[4b] vs 2c {name}: |U − U_2c| rms {numbers['rms_A']:.3f} Å "
               f"(p95 {numbers['p95_A']:.3f}); reconstruction rms {numbers['reconstruction_rms_A']:.3f} Å; "
               f"ratio {'–' if ratio is None else f'{ratio:.2f}'}; sign {numbers['gauge']['sign']:+d}")
+        if "absolute" in numbers:
+            absolute = numbers["absolute"]
+            print(f"[4b]   absolute (no shift or sign fitted): rms {absolute['rms_A']:.3f} Å "
+                  f"(p95 {absolute['p95_A']:.3f})")
     run.finish()
 
 

@@ -96,6 +96,56 @@ def _lattice_constant(cfg: TwistedStackConfig, material: Material) -> float:
     return float(material.a_A)
 
 
+def stack_layers(material: Material, n_bottom: int, n_top: int, interface: Interface,
+                 bases: dict[int, np.ndarray], points: dict[int, np.ndarray],
+                 vacuum_A: float) -> tuple[list[Atoms], float]:
+    """Steps 2–4 of `build_twisted_stack`: the per-layer Atoms of a bottom and a top 2H block
+    (block 0/1 with lattice basis `bases[block]` and lattice sites `points[block]`), and the
+    cell height. Shared with the untwisted, shifted stacks of the Bragg library (task 4c), so
+    both use the same orientations, metal offsets and z positions."""
+    bottom_sequence = stacking_sequence(n_bottom, 0)
+    last_orientation, last_metal = bottom_sequence[-1]
+    first_top: Orientation = last_orientation if interface == "parallel" else flip(last_orientation)
+    top_sequence = [
+        (orientation, (metal[0] + last_metal[0], metal[1] + last_metal[1]))
+        for orientation, metal in stacking_sequence(n_top, first_top)
+    ]
+
+    n_layers = n_bottom + n_top
+    spacing = material.d_interlayer_A
+    height = material.chalcogen_height_A
+    z_first_metal = vacuum_A / 2 + height
+    cell_height = (n_layers - 1) * spacing + 2 * height + vacuum_A
+
+    layers: list[Atoms] = []
+    for index, (orientation, metal_frac) in enumerate([*bottom_sequence, *top_sequence]):
+        block = 0 if index < n_bottom else 1
+        layer_basis = bases[block]
+        layer_points = points[block]
+        z_metal = z_first_metal + index * spacing
+
+        metal_xy = layer_points + np.asarray(metal_frac) @ layer_basis
+        chalcogen_xy = layer_points + (np.asarray(metal_frac)
+                                       + np.asarray(CHALCOGEN_OFFSET[orientation])) @ layer_basis
+
+        n_sites = len(layer_points)
+        positions = np.vstack([
+            np.column_stack([chalcogen_xy, np.full(n_sites, z_metal - height)]),
+            np.column_stack([metal_xy, np.full(n_sites, z_metal)]),
+            np.column_stack([chalcogen_xy, np.full(n_sites, z_metal + height)]),
+        ])
+        symbols = ([material.chalcogen] * n_sites + [material.metal] * n_sites
+                   + [material.chalcogen] * n_sites)
+
+        layer = Atoms(symbols=symbols, positions=positions, pbc=True)
+        layer.set_array(LAYER, np.full(3 * n_sites, index, dtype=int))
+        layer.set_array(BLOCK, np.full(3 * n_sites, block, dtype=int))
+        layer.set_array(SUBLAYER, np.repeat(
+            [SUBLAYER_X_BOTTOM, SUBLAYER_METAL, SUBLAYER_X_TOP], n_sites).astype(int))
+        layers.append(layer)
+    return layers, cell_height
+
+
 def build_twisted_stack(cfg: TwistedStackConfig) -> Atoms:
     """Build the rigid (unrelaxed) twisted stack in its hexagonal commensurate supercell.
 
@@ -157,45 +207,8 @@ def build_twisted_stack(cfg: TwistedStackConfig) -> Atoms:
                 f"{cell.n_sites_per_layer} — commensurate cell construction is inconsistent"
             )
 
-    bottom_sequence = stacking_sequence(cfg.n_bottom, 0)
-    last_orientation, last_metal = bottom_sequence[-1]
-    first_top: Orientation = last_orientation if cfg.interface == "parallel" else flip(last_orientation)
-    top_sequence = [
-        (orientation, (metal[0] + last_metal[0], metal[1] + last_metal[1]))
-        for orientation, metal in stacking_sequence(cfg.n_top, first_top)
-    ]
-
-    spacing = material.d_interlayer_A
-    height = material.chalcogen_height_A
-    z_first_metal = cfg.vacuum_A / 2 + height
-    cell_height = (n_layers - 1) * spacing + 2 * height + cfg.vacuum_A
-
-    layers: list[Atoms] = []
-    for index, (orientation, metal_frac) in enumerate([*bottom_sequence, *top_sequence]):
-        block = 0 if index < cfg.n_bottom else 1
-        layer_basis = basis if block == 0 else basis_top
-        layer_points = points[block]
-        z_metal = z_first_metal + index * spacing
-
-        metal_xy = layer_points + np.asarray(metal_frac) @ layer_basis
-        chalcogen_xy = layer_points + (np.asarray(metal_frac)
-                                       + np.asarray(CHALCOGEN_OFFSET[orientation])) @ layer_basis
-
-        n_sites = len(layer_points)
-        positions = np.vstack([
-            np.column_stack([chalcogen_xy, np.full(n_sites, z_metal - height)]),
-            np.column_stack([metal_xy, np.full(n_sites, z_metal)]),
-            np.column_stack([chalcogen_xy, np.full(n_sites, z_metal + height)]),
-        ])
-        symbols = ([material.chalcogen] * n_sites + [material.metal] * n_sites
-                   + [material.chalcogen] * n_sites)
-
-        layer = Atoms(symbols=symbols, positions=positions, pbc=True)
-        layer.set_array(LAYER, np.full(3 * n_sites, index, dtype=int))
-        layer.set_array(BLOCK, np.full(3 * n_sites, block, dtype=int))
-        layer.set_array(SUBLAYER, np.repeat(
-            [SUBLAYER_X_BOTTOM, SUBLAYER_METAL, SUBLAYER_X_TOP], n_sites).astype(int))
-        layers.append(layer)
+    layers, cell_height = stack_layers(material, cfg.n_bottom, cfg.n_top, cfg.interface,
+                                      {0: basis, 1: basis_top}, points, cfg.vacuum_A)
 
     full_cell = np.array([[*supercell[0], 0.0], [*supercell[1], 0.0], [0.0, 0.0, cell_height]])
     atoms = concatenate(layers, full_cell)

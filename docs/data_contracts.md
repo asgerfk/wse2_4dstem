@@ -78,3 +78,23 @@ U = (R − 1) r + u_top − R u_bottom; the model phase of each disk is 2π g_to
 | `u_aligned__<ref>` | (2, nx, ny) the fit with its gauge (sign, shift, top-lattice vectors) fitted to that reference |
 | `residual` | (nx, ny) rms model − data over disks, relative to each disk's mean intensity |
 | `meta` | JSON string: the run's summary — schema version, source 4a run and 2c file, config, a, θ, disk table, fit info, per-reference comparison numbers and gauge |
+
+With model `library` (task 4c), U is fitted in the structure frame from the absolute rigid
+start, `u` is its 4a-frame copy, and `meta` also names the library and holds the absolute
+comparison (lattice translations only) next to the gauge-aligned one.
+
+## 5. Bragg-beam library (`library.npz`) — `library_schema_version = 1`
+
+Written by `wse2_4dstem.analysis.bragg_library.save_library` (task 4c), read by `load_library`
+and by 4b's model `library`. Beam intensities of an untwisted N+N stack (the twisted builder's
+layers at θ = 0) whose top block is shifted by U, plane-wave illumination, matching one 4a run.
+
+| Key | Meaning |
+|---|---|
+| `hk` | (n, 2) int, bottom-lattice indices of each beam (g = h b1 + k b2) |
+| `family` | Beam family per beam, `"10"` / `"11"` |
+| `g_structure` | (n, 2) beam vectors (1/Å, no 2π), structure frame, unflipped |
+| `shifts_fractional` | (s, s, 2) shift grid in lattice coordinates (U = f₁ a1 + f₂ a2) |
+| `intensity` | (n, s, s) Bragg intensity per beam and shift, fraction of the incident beam; NaN where a resumed build has not reached yet |
+| `a_A` | Lattice constant used (Å) |
+| `meta` | JSON string: schema version, source 4a run, structure info, `flipped`, energy, α, potential settings, repeats, aperture tilts, frozen phonons, git state |

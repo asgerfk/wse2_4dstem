@@ -2,7 +2,6 @@
 an analytic geometry, a known input recovered, or an independent calculation (2c, abTEM)."""
 from __future__ import annotations
 
-import json
 import math
 
 import numpy as np
@@ -12,14 +11,6 @@ from wse2_4dstem.analysis import bragg_interferometry as bi
 from wse2_4dstem.structures.layers import lattice_vectors
 
 A = 3.282
-
-
-@pytest.fixture(scope="module")
-def rigid_bilayer():
-    """Rigid 5° parallel bilayer (moiré period ≈ 37.6 Å)."""
-    from wse2_4dstem.structures.twisted import TwistedStackConfig, build_twisted_stack
-
-    return build_twisted_stack(TwistedStackConfig(theta_deg=5.0, n_bottom=1, n_top=1))
 
 
 def test_config_loads_and_unknown_keys_raise():
@@ -183,37 +174,18 @@ def test_rigid_twist_has_the_sign_of_the_2c_registry(rigid_bilayer):
 
 
 @pytest.mark.slow
-def test_end_to_end_on_a_rigid_bilayer_scan(rigid_bilayer, tmp_path):
-    """Multislice 4D-STEM scan of the rigid 5° bilayer (no membrane, 1 frozen phonon, coarse) →
-    zarr → `load_scan` → `run_analysis` with its 2c maps. The predicted disks must be bright
-    and the fit must stay on the rigid twist; refitted from a start at the wrong angle (4°) it
-    must find it again. Catches frame/sign conventions of abTEM's k axes that synthetic data can't."""
-    from wse2_4dstem.cli import apply_overrides
-    from wse2_4dstem.config import from_dict, load_yaml, to_dict
-    from wse2_4dstem.groundtruth.fields import save_maps
-    from wse2_4dstem.materials import load_material
+def test_end_to_end_on_a_rigid_bilayer_scan(rigid_scan_run, tmp_path):
+    """Multislice 4D-STEM scan of the rigid 5° bilayer (conftest: no membrane, 1 frozen phonon,
+    coarse) → zarr → `load_scan` → `run_analysis` with its 2c maps. The predicted disks must be
+    bright and the fit must stay on the rigid twist; refitted from a start at the wrong angle
+    (4°) it must find it again. Catches frame/sign conventions of abTEM's k axes that synthetic
+    data can't."""
     from wse2_4dstem.runs import start_run
-    from wse2_4dstem.sim import fourdstem, moire
     from wse2_4dstem.sites import Site
-    from wse2_4dstem.storage import save_json, save_zarr
 
-    cfg = from_dict(moire.MoireFourDSTEMConfig, apply_overrides(load_yaml("fourdstem_moire/small_alpha.yaml"), [
-        "potential.sampling_A=0.1", "potential.slicing=1.0", "potential.n_frozen_phonons=1",
-        "probe.semiangle_mrad=2.5", "scan.step_A=3.0", "detector.max_angle_mrad=40"]))
-    cell = moire.assemble(moire.prepare_cell(rigid_bilayer), None)
-    start, end, gpts = moire.scan_region(cell, cfg)
-    patterns = fourdstem.simulate_scan(cell, load_material("wse2"), cfg, start, end, gpts)
-
-    run_dir = tmp_path / "fourdstem_moire" / "rigid"
-    save_zarr(patterns, run_dir / "patterns.zarr")
-    save_json(run_dir / "run.json", {"config": to_dict(cfg)})
-    save_json(run_dir / "summary.json", {
-        "structure": "",
-        "structure_info": {key: rigid_bilayer.info[key] for key in ("n_bottom", "n_top", "theta_actual", "moire_period_A")},
-        "frame": {key: cell.info[key] for key in ("frame_rotation_deg", "orthogonalisation_shear", "flipped_about_x")}})
-    save_maps(_groundtruth(rigid_bilayer), tmp_path / "groundtruth.npz")
-
-    analysis_cfg = bi.BraggInterferometryConfig(run=str(run_dir), groundtruth=str(tmp_path / "groundtruth.npz"))
+    cell = rigid_scan_run["cell"]
+    analysis_cfg = bi.BraggInterferometryConfig(run=str(rigid_scan_run["run_dir"]),
+                                                groundtruth=str(rigid_scan_run["groundtruth"]))
     run = start_run("bragg", analysis_cfg, site=Site(name="test", data_root=str(tmp_path)))
     summary = bi.run_analysis(analysis_cfg, run)
     assert min(disk["disk_over_background"] for disk in summary["disks"]) > 5
@@ -221,11 +193,10 @@ def test_end_to_end_on_a_rigid_bilayer_scan(rigid_bilayer, tmp_path):
 
     fit = bi.load_fit(run.run_dir / "bragg_fit.npz")
     scan_points = bi.grid_points(fit["x"], fit["y"])
-    frame = json.loads(json.dumps(summary))   # plain copy
     wrong = bi.rigid_twist_displacement(bi.to_structure(scan_points, cell.info), 4.0)
     wrong_scan = np.moveaxis(bi.to_scan_frame(np.moveaxis(wrong, 0, -1), cell.info), -1, 0)
     refit = bi.fit_displacement(fit["intensity"], fit["g_top"], wrong_scan, bi.BraggInterferometryConfig())
     refit_structure = np.moveaxis(bi.to_structure(np.moveaxis(refit.u, 0, -1), cell.info), -1, 0)
     reference = fit["u_groundtruth__interface"]
-    aligned, _ = bi.align_to_reference(refit_structure, reference, bi.top_lattice(frame["a_A"], frame["theta_deg"]))
+    aligned, _ = bi.align_to_reference(refit_structure, reference, bi.top_lattice(summary["a_A"], summary["theta_deg"]))
     assert np.sqrt(np.mean(np.sum((aligned - reference) ** 2, axis=0))) < 0.05 * A

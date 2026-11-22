@@ -13,6 +13,7 @@
 #   bash submission/moire_4dstem_series.sh relax    # build (02a) where needed, submit the relaxations (02b)
 #   bash submission/moire_4dstem_series.sh scan     # submit a GPU 04a job per relaxed case and α
 #   bash submission/moire_4dstem_series.sh analyse  # 2c per relaxed case, 4b per finished scan
+#   bash submission/moire_4dstem_series.sh library  # submit a GPU 4c job per N and side (MODEL=library)
 #   bash submission/moire_4dstem_series.sh status   # relaxed? which α are scanned / analysed?
 #
 # Steps skip what is done or queued, so they can be re-run. Environment:
@@ -35,6 +36,15 @@
 #   JOB=1         analyse: submit the step as one LSF CPU job (4 cores, ANALYSE_WALL, default
 #                 02:00) instead of running it in this shell; 2c + 4b of all 48 runs ≈ 20 min on
 #                 the laptop, a few minutes on a node
+#   MODEL=library analyse/status with 4b's library model (task 4c): runs named <run>_lib, each
+#                 using the library of its N and side. The `library` step builds those first:
+#                 one per N and side (lib_par_<N>p<N>_<side>), from any finished scan of that N
+#                 and side — a library does not depend on θ, α or the membrane (normal incidence;
+#                 the flake is turned over for side exit with or without SiNx). LIB_WALL
+#                 (default 02:00) is its walltime.
+#
+# Library model:  VARIANTS=all bash submission/moire_4dstem_series.sh library
+#                 VARIANTS=all MODEL=library JOB=1 bash submission/moire_4dstem_series.sh analyse
 #
 # All analyses in one job:  VARIANTS=all JOB=1 bash submission/moire_4dstem_series.sh analyse
 #
@@ -49,6 +59,8 @@ WALL=${WALL:-01:00}
 MEMBRANE=${MEMBRANE:-1}
 SIDE=${SIDE:-exit}
 QUEUE=${QUEUE:-}
+MODEL=${MODEL:-}
+LIB_WALL=${LIB_WALL:-02:00}
 DATA=${DATA:-$(python -c "from wse2_4dstem.sites import load_site; print(load_site('$SITE').data_path().as_posix())")}
 BASE=twisted/example_2p2_antiparallel_2deg.yaml
 ADHESION=0.2
@@ -103,6 +115,20 @@ run_or_print() {
     if [ "$DRY" = 1 ]; then printf '%q ' "$@"; echo; else "$@"; fi
 }
 
+# --- library model (4c) ---
+FIT_SUFFIX=; [ "$MODEL" = library ] && FIT_SUFFIX=_lib
+case "$MODEL" in ""|library) ;; *) echo "MODEL must be empty or library, got '$MODEL'" >&2; exit 1 ;; esac
+
+library_name() { echo "lib_par_${1}p${1}_$2"; }   # n side
+
+finished_library() {  # newest library run of this n and side whose build finished, or nothing
+    local dir
+    dir=$(latest bragg_library "$(library_name "$1" "$2")")
+    if [ -n "$dir" ] && grep -q '"status": "ok"' "$dir/run.json" 2>/dev/null; then echo "$dir"; fi
+}
+
+sides() { variants | awk '{print $1}' | awk '!seen[$0]++'; }
+
 relax() {
     while read -r name structure_name n theta; do
         if [ "$n" = - ]; then echo "[skip] $name: not a series case, nothing to relax"; continue; fi
@@ -146,9 +172,39 @@ scan() {
     done < <(selected)
 }
 
+library() {  # one GPU 4c job per N (of the selected cases) and side, from a finished scan
+    local queue_args=() side n source candidate lib_name
+    [ -n "$QUEUE" ] && queue_args=(--queue "$QUEUE")
+    while read -r side; do
+        for n in $(selected | awk '$3 != "-" {print $3}' | awk '!seen[$0]++'); do
+            lib_name=$(library_name "$n" "$side")
+            if [ -n "$(finished_library "$n" "$side")" ]; then echo "[skip] $lib_name: built"; continue; fi
+            if queued "4c_$lib_name"; then echo "[skip] $lib_name: job queued or running"; continue; fi
+            source=
+            while read -r name _ case_n _; do
+                [ "$case_n" = "$n" ] || continue
+                for membrane in 1 0; do
+                    set_variant "$side" "$membrane"
+                    for alpha in $ALPHAS; do
+                        candidate=$(latest fourdstem_moire "${name}_a${alpha/./p}${SUFFIX}")
+                        if [ -n "$candidate" ] && [ -f "$candidate/images.npz" ]; then source=$candidate; break 3; fi
+                    done
+                done
+            done < <(selected)
+            if [ -z "$source" ]; then echo "[wait] $lib_name: no finished $side-side scan of an N=$n case"; continue; fi
+            # an unfinished earlier build is not resumed here (a new run starts); use --resume by hand
+            run_or_print python scripts/submit.py scripts/04c_bragg_library.py bragg_library/default.yaml \
+                --gpus 1 --cores 4 --mem 8 --walltime "$LIB_WALL" --site "$SITE" "${queue_args[@]}" \
+                --name "4c_$lib_name" \
+                --driver-args "--set run=$source --name $lib_name" --submit
+        done
+    done < <(sides)
+}
+
 analyse() {
     if [ "${JOB:-0}" = 1 ]; then submit_analyse; return; fi
-    while read -r name _; do
+    local model_set library_dir
+    while read -r name _ n _; do
         relaxed=$(latest relax "$name")
         if [ -z "$relaxed" ] || [ ! -f "$relaxed/relaxed.extxyz" ]; then echo "[wait] $name: not relaxed yet"; continue; fi
         groundtruth=$(latest groundtruth "$name")
@@ -161,13 +217,22 @@ analyse() {
         fi
         while read -r side membrane; do
             set_variant "$side" "$membrane"
+            model_set=()
+            if [ "$MODEL" = library ]; then
+                library_dir=
+                [ "$n" != - ] && library_dir=$(finished_library "$n" "$side")
+                if [ -z "$library_dir" ]; then echo "[wait] $name ($side): no finished library (step 'library')"; continue; fi
+                model_set=(--set model=library --set library="$library_dir/library.npz")
+            fi
             for alpha in $ALPHAS; do
                 run="${name}_a${alpha/./p}${SUFFIX}"
                 scan_dir=$(latest fourdstem_moire "$run")
                 if [ -z "$scan_dir" ] || [ ! -f "$scan_dir/images.npz" ]; then echo "[wait] $run: not scanned yet"; continue; fi
-                fit=$(latest bragg "$run")
-                if [ -n "$fit" ] && [ -f "$fit/bragg_fit.npz" ]; then echo "[skip] $run: analysed"; continue; fi
-                run_or_print python scripts/04b_bragg_interferometry.py bragg/default.yaml --site "$SITE"                     --name "$run" --set run="$scan_dir" --set groundtruth="$groundtruth/groundtruth.npz"
+                fit=$(latest bragg "$run$FIT_SUFFIX")
+                if [ -n "$fit" ] && [ -f "$fit/bragg_fit.npz" ]; then echo "[skip] $run$FIT_SUFFIX: analysed"; continue; fi
+                run_or_print python scripts/04b_bragg_interferometry.py bragg/default.yaml --site "$SITE" \
+                    --name "$run$FIT_SUFFIX" --set run="$scan_dir" --set groundtruth="$groundtruth/groundtruth.npz" \
+                    "${model_set[@]}"
             done
         done < <(variants)
     done < <(selected)
@@ -179,7 +244,7 @@ import os
 from wse2_4dstem.hpc.lsf import JobSpec, render_job, submit
 from wse2_4dstem.sites import load_site
 
-keys = ("SITE", "SIDE", "MEMBRANE", "VARIANTS", "CASES", "ALPHAS", "DATA")
+keys = ("SITE", "SIDE", "MEMBRANE", "VARIANTS", "CASES", "ALPHAS", "DATA", "MODEL")
 env = {key: "'" + os.environ[key] + "'" for key in keys if os.environ.get(key)}
 spec = JobSpec(name="analyse_moire", template="cpu_python", n_cores=4,
                command="JOB=0 bash submission/moire_4dstem_series.sh analyse",
@@ -199,7 +264,7 @@ status() {
                 run="${name}_a${alpha/./p}${SUFFIX}"
                 d=$(latest fourdstem_moire "$run")
                 state=-; [ -n "$d" ] && state=started; [ -n "$d" ] && [ -f "$d/images.npz" ] && state=done
-                f=$(latest bragg "$run"); [ -n "$f" ] && [ -f "$f/bragg_fit.npz" ] && state=analysed
+                f=$(latest bragg "$run$FIT_SUFFIX"); [ -n "$f" ] && [ -f "$f/bragg_fit.npz" ] && state=analysed
                 line+=$(printf "  α=%-4s %-8s" "$alpha" "$state")
             done
             echo "$line"
@@ -211,6 +276,7 @@ case "${1:-}" in
     relax) relax ;;
     scan) scan ;;
     analyse) analyse ;;
+    library) library ;;
     status) status ;;
-    *) echo "usage: bash $0 relax|scan|analyse|status" >&2; exit 1 ;;
+    *) echo "usage: bash $0 relax|scan|analyse|library|status" >&2; exit 1 ;;
 esac

@@ -13,7 +13,8 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 > 2026-11-21). The exploratory moiré 4D-STEM runs (parallel 1+1 and 6+6 at 2° and 3°,
 > relaxed on the substrate, 20 nm SiNₓ on either side and membrane-free references, α = 1–2 mrad;
 > `submission/moire_4dstem_series.sh` relax → scan → analyse) have run, and Bragg
-> interferometry (4b) recovers the 1+1 reconstruction but not yet the 6+6 one. `CLAUDE.md` has
+> interferometry (4b) recovers the 1+1 reconstruction but not yet the 6+6 one; the library
+> model (4c) for the thick stacks is implemented but has not run on the HPC yet. `CLAUDE.md` has
 > the conventions and the physics notes.
 
 ## Tasks
@@ -31,6 +32,7 @@ Simulation (and later analysis) of 4D-STEM on twisted WSe₂ multilayers — MSc
 | 3b | `scripts/03b_tilt_rotated_check.py` | Beam-tilt approximation vs a rotated flake |
 | 4a | `scripts/04a_fourdstem_moire.py` | 4D-STEM of a relaxed moiré cell (exact orthogonal cell, optional amorphous SiNₓ membrane, size guard) |
 | 4b | `scripts/04b_bragg_interferometry.py` | Bragg interferometry: local interlayer displacement at the twisted interface from the overlapping-disk intensities, compared with U from the 2c displacement fields (interface layers and block means) |
+| 4c | `scripts/04c_bragg_library.py` | Library of Bragg-beam intensities vs interlayer shift for the stack of a 4a run (untwisted, top block shifted), for 4b's model `library` on thick stacks (series: `library` step, then `MODEL=library` analyse) |
 | –  | `scripts/submit.py` | Render (and optionally submit) an LSF job for any driver on the DTU HPC |
 
 Every driver runs the same way:

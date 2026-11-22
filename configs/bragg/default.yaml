@@ -7,7 +7,8 @@ groundtruth: ""
 families: ["10", "11"]
 region: overlap            # overlap | union
 background: none           # none | between_spots
-model: harmonic1           # harmonic1 | cos2
+model: harmonic1           # harmonic1 | cos2 | library (task 4c)
+library: ""                # 4c run directory or library.npz, for model library
 n_iterations: 30
 tolerance_A: 1.0e-3
 seed_offsets: 4            # model cos2 only

@@ -59,7 +59,7 @@ if TYPE_CHECKING:
 
 BRAGG_SCHEMA_VERSION = 1
 FAMILIES = {"10": 1.0, "11": float(np.sqrt(3.0))}     # |g| in units of |g10| = 2/(√3 a)
-MODELS = ("harmonic1", "cos2")
+MODELS = ("harmonic1", "cos2", "library")
 REGIONS = ("overlap", "union")
 BACKGROUNDS = ("none", "between_spots")
 
@@ -73,7 +73,9 @@ class BraggInterferometryConfig:
     region: str = "overlap"            # "overlap" (lens of the two disks) | "union"
     background: str = "none"           # "none" | "between_spots" (subtract equal regions at the
                                        # same |g|, rotated 30°: membrane / diffuse scattering)
-    model: str = "harmonic1"           # "harmonic1" (A + B cos + C sin) | "cos2" (C = 0)
+    model: str = "harmonic1"           # "harmonic1" (A + B cos + C sin) | "cos2" (C = 0) |
+                                       # "library" (A + s·L_hk(R⁻¹U), task 4c; needs `library`)
+    library: str = ""                  # 4c run directory or library.npz for model "library"
     n_iterations: int = 30             # alternating fit: (A, B, C) given U ↔ U given (A, B, C)
     tolerance_A: float = 1e-3          # stop when the rms change of U per iteration is below this
     seed_offsets: int = 4              # model cos2 only (its fit is not shift-invariant): this
@@ -288,31 +290,72 @@ def rigid_twist_displacement(points: np.ndarray, theta_deg: float,
     return np.moveaxis(u, -1, 0)
 
 
-def _phases(g: np.ndarray, u: np.ndarray) -> np.ndarray:
-    return 2.0 * np.pi * (g @ u)                               # (n, P) from (n, 2) and (2, P)
+class DiskModel:
+    """What the alternating fit needs from a model of the disk intensities.
+
+    I_n(U) = Σ_k p_nk · column_nk(U) with linear parameters p (A, B, C for the harmonic models;
+    A, s for the library), so step (a) is a per-disk linear least squares and step (b) a
+    Gauss–Newton on U with ∂I_n/∂U = Σ_k p_nk ∂column_nk/∂U.
+
+    Attributes: `param_names` (k names), `shift_invariant` (a constant shift of U is absorbed by
+    the parameters: the fit then resets the mean of U), `lattice_basis` (rows: the lattice U is
+    periodic in, same frame as U), `max_step_A` (largest Gauss–Newton step per position).
+    """
+    param_names: tuple[str, ...] = ()
+    shift_invariant: bool = False
+    lattice_basis: np.ndarray
+    max_step_A: float
+
+    def columns(self, u: np.ndarray) -> np.ndarray:          # (n, P, k)
+        raise NotImplementedError
+
+    def derivatives(self, u: np.ndarray) -> np.ndarray:      # (n, P, k, 2)
+        raise NotImplementedError
 
 
-def _fit_params(intensity: np.ndarray, g: np.ndarray, u: np.ndarray, model: str) -> np.ndarray:
-    """Per-disk linear least squares for (A, B, C) given U; (n, 3)."""
-    phase = _phases(g, u)
-    params = np.zeros((len(g), 3))
-    for index in range(len(g)):
-        columns = [np.ones(phase.shape[1]), np.cos(phase[index])]
-        if model == "harmonic1":
-            columns.append(np.sin(phase[index]))
-        design = np.column_stack(columns)
-        solution = np.linalg.lstsq(design, intensity[index], rcond=None)[0]
-        params[index, :len(solution)] = solution
-    return params
+class HarmonicModel(DiskModel):
+    """Columns [1, cos 2πg·U, sin 2πg·U] ("harmonic1") or [1, cos 2πg·U] ("cos2"), g = top-block
+    vectors in the frame of U (4a frame in `run_analysis`)."""
+
+    def __init__(self, g: np.ndarray, with_sine: bool = True):
+        self.g = np.asarray(g, float)
+        self.with_sine = bool(with_sine)
+        self.param_names = ("A", "B", "C") if with_sine else ("A", "B")
+        self.shift_invariant = self.with_sine
+        self.lattice_basis = _real_basis(self.g)
+        self.max_step_A = 0.1 / float(np.max(np.linalg.norm(self.g, axis=1)))   # a tenth of the shortest fringe
+
+    def columns(self, u: np.ndarray) -> np.ndarray:
+        phase = 2.0 * np.pi * (self.g @ u)                                       # (n, P)
+        parts = [np.ones_like(phase), np.cos(phase)] + ([np.sin(phase)] if self.with_sine else [])
+        return np.stack(parts, axis=-1)
+
+    def derivatives(self, u: np.ndarray) -> np.ndarray:
+        phase = 2.0 * np.pi * (self.g @ u)
+        gradient = 2.0 * np.pi * self.g[:, None, :]                              # (n, 1, 2)
+        parts = [np.zeros(phase.shape + (2,)), -np.sin(phase)[..., None] * gradient]
+        if self.with_sine:
+            parts.append(np.cos(phase)[..., None] * gradient)
+        return np.stack(parts, axis=-2)                                          # (n, P, k, 2)
 
 
-def _model(params: np.ndarray, phase: np.ndarray) -> np.ndarray:
-    return (params[:, 0, None] + params[:, 1, None] * np.cos(phase)
-            + params[:, 2, None] * np.sin(phase))
+def _fit_params(intensity: np.ndarray, model: DiskModel, u: np.ndarray) -> np.ndarray:
+    """Per-disk linear least squares for the model's linear parameters given U; (n, k)."""
+    columns = model.columns(u)
+    return np.stack([np.linalg.lstsq(columns[index], intensity[index], rcond=None)[0]
+                     for index in range(len(columns))])
 
 
-def _misfit(intensity: np.ndarray, g: np.ndarray, params: np.ndarray, u: np.ndarray) -> np.ndarray:
-    return np.sum((_model(params, _phases(g, u)) - intensity) ** 2, axis=0)   # (P,)
+def _evaluate(params: np.ndarray, columns: np.ndarray) -> np.ndarray:
+    return np.einsum("nk,npk->np", params, columns)
+
+
+def _misfit(intensity: np.ndarray, model: DiskModel, params: np.ndarray, u: np.ndarray) -> np.ndarray:
+    return np.sum((_evaluate(params, model.columns(u)) - intensity) ** 2, axis=0)   # (P,)
+
+
+def _jacobian(model: DiskModel, params: np.ndarray, u: np.ndarray) -> np.ndarray:
+    return np.einsum("nk,npkj->npj", params, model.derivatives(u))                   # (n, P, 2)
 
 
 def _real_basis(g: np.ndarray) -> np.ndarray:
@@ -345,9 +388,9 @@ def _neighbour_mean(u: np.ndarray, shape: tuple[int, int], basis: np.ndarray) ->
     return (field_u + total / count).reshape(2, -1)
 
 
-def _fit_positions(intensity: np.ndarray, g: np.ndarray, params: np.ndarray, u: np.ndarray,
-                   steps: int, max_step_A: float, target: np.ndarray | None = None,
-                   weight: float = 0.0, halvings: int = 8) -> np.ndarray:
+def _fit_positions(intensity: np.ndarray, model: DiskModel, params: np.ndarray, u: np.ndarray,
+                   steps: int, target: np.ndarray | None = None, weight: float = 0.0,
+                   halvings: int = 8) -> np.ndarray:
     """Damped Gauss–Newton on U at every position at once, minimising misfit + weight·|U −
     target|² (the smoothness penalty, `target` = neighbour mean; weight 0 → none), with a
     per-position backtracking line search: a step is kept only where it lowers that
@@ -357,21 +400,18 @@ def _fit_positions(intensity: np.ndarray, g: np.ndarray, params: np.ndarray, u: 
 
     def objective(columns, values):
         penalty = weight * np.sum((values - target[:, columns]) ** 2, axis=0) if weight else 0.0
-        return _misfit(intensity[:, columns], g, params, values) + penalty
+        return _misfit(intensity[:, columns], model, params, values) + penalty
 
-    everything = np.arange(u.shape[1])
-    current = objective(everything, u)
+    current = objective(np.arange(u.shape[1]), u)
     for _ in range(steps):
-        phase = _phases(g, u)
-        residual = _model(params, phase) - intensity                        # (n, P)
-        slope = -params[:, 1, None] * np.sin(phase) + params[:, 2, None] * np.cos(phase)
-        jacobian = 2.0 * np.pi * slope[:, :, None] * g[:, None, :]          # (n, P, 2)
+        residual = _evaluate(params, model.columns(u)) - intensity                  # (n, P)
+        jacobian = _jacobian(model, params, u)                                       # (n, P, 2)
         jtj = np.einsum("npi,npj->pij", jacobian, jacobian) + weight * np.eye(2)
         jtr = np.einsum("npi,np->pi", jacobian, residual) + weight * (u - target).T
         damping = 1e-3 * np.trace(jtj, axis1=1, axis2=2)[:, None, None] * np.eye(2) + 1e-12 * np.eye(2)
-        step = -np.linalg.solve(jtj + damping, jtr[..., None])[..., 0].T    # (2, P)
+        step = -np.linalg.solve(jtj + damping, jtr[..., None])[..., 0].T            # (2, P)
         length = np.linalg.norm(step, axis=0)
-        step *= np.minimum(1.0, max_step_A / np.maximum(length, 1e-30))
+        step *= np.minimum(1.0, model.max_step_A / np.maximum(length, 1e-30))
         pending = np.ones(u.shape[1], bool)
         for _ in range(halvings + 1):
             columns = np.flatnonzero(pending)
@@ -386,31 +426,32 @@ def _fit_positions(intensity: np.ndarray, g: np.ndarray, params: np.ndarray, u: 
     return u
 
 
-def fit_displacement(intensities: np.ndarray, g: np.ndarray, u_start: np.ndarray,
+def fit_displacement(intensities: np.ndarray, model: "DiskModel | np.ndarray", u_start: np.ndarray,
                      cfg: BraggInterferometryConfig) -> FitResult:
-    """Alternating least squares for the model in the module docstring.
+    """Alternating least squares for a `DiskModel` (or, given top-block vectors g, the harmonic
+    model cfg.model selects).
 
-    (a) Given U: for each disk, linear least squares for (A, B, C) over all positions
-        (C = 0 for model "cos2").
-    (b) Given (A, B, C): a few damped Gauss–Newton steps on U at every position (line search
-        per position), with an optional penalty cfg.smoothness·(mean misfit curvature)·|U − Ū|²
-        towards the mean Ū of the scan neighbours. It keeps U continuous where the misfit is
-        flat or two-fold (model "cos2" cannot tell U from −U locally). For "harmonic1" the mean
-        of U is then reset to that of the start (the shift is a gauge freedom; fixing it keeps
-        the convergence measure meaningful).
-    `g` are the top-block vectors (4a frame). Intensities are normalised per disk by their
-    mean. For "cos2" cfg.seed_offsets² global offsets of the start are tried (that model is not
-    shift-invariant) and the lowest residual wins."""
+    (a) Given U: for each disk, linear least squares for the model's linear parameters.
+    (b) Given those: a few damped Gauss–Newton steps on U at every position (line search per
+        position), with a penalty cfg.smoothness·(mean misfit curvature)·|U − Ū|² towards the
+        mean Ū of the scan neighbours. It keeps U continuous where the misfit is flat or
+        two-fold ("cos2" cannot tell U from −U locally). For a shift-invariant model
+        ("harmonic1") the mean of U is then reset to that of the start (the shift is a gauge
+        freedom; fixing it keeps the convergence measure meaningful).
+    Intensities are normalised per disk by their mean. For "cos2" cfg.seed_offsets² global
+    offsets of the start are tried (that model is not shift-invariant) and the lowest residual
+    wins; the library model starts from the absolute rigid twist only."""
     if cfg.model not in MODELS:
         raise ValueError(f"unknown model {cfg.model!r} (use one of {MODELS})")
-    g = np.asarray(g, float)
+    if not isinstance(model, DiskModel):
+        if cfg.model == "library":
+            raise ValueError("model 'library' needs a LibraryModel, not g vectors")
+        model = HarmonicModel(np.asarray(model, float), with_sine=cfg.model == "harmonic1")
     n, nx, ny = intensities.shape
     intensity = (intensities / intensities.mean(axis=(1, 2), keepdims=True)).reshape(n, -1)
     start = np.asarray(u_start, float).reshape(2, -1)
-    g_max = float(np.max(np.linalg.norm(g, axis=1)))
-    max_step = 0.1 / g_max                                    # a tenth of the shortest fringe period
+    basis = model.lattice_basis
 
-    basis = _real_basis(g)                                    # U is defined modulo this lattice
     if cfg.model == "cos2" and cfg.seed_offsets > 1:
         s = cfg.seed_offsets
         offsets = [np.array([i / s, j / s]) @ basis for i in range(s) for j in range(s)]
@@ -422,24 +463,22 @@ def fit_displacement(intensities: np.ndarray, g: np.ndarray, u_start: np.ndarray
         u = start + offset[:, None]
         history: list[float] = []
         for _ in range(cfg.n_iterations):
-            params = _fit_params(intensity, g, u, cfg.model)
+            params = _fit_params(intensity, model, u)
             weight = 0.0
             if cfg.smoothness > 0:
-                phase = _phases(g, u)
-                slope = -params[:, 1, None] * np.sin(phase) + params[:, 2, None] * np.cos(phase)
-                curvature = np.mean(np.sum((2 * np.pi * slope[:, :, None] * g[:, None, :]) ** 2, axis=(0, 2))) / 2
+                curvature = np.mean(np.sum(_jacobian(model, params, u) ** 2, axis=(0, 2))) / 2
                 weight = cfg.smoothness * curvature
-            new = _fit_positions(intensity, g, params, u, steps=5, max_step_A=max_step,
+            new = _fit_positions(intensity, model, params, u, steps=5,
                                  target=_neighbour_mean(u, (nx, ny), basis), weight=weight)
-            if cfg.model == "harmonic1":
+            if model.shift_invariant:
                 new -= (new.mean(axis=1) - u.mean(axis=1))[:, None]
             change = float(np.sqrt(np.mean(np.sum((new - u) ** 2, axis=0))))
             u = new
             history.append(change)
             if change < cfg.tolerance_A:
                 break
-        params = _fit_params(intensity, g, u, cfg.model)
-        residual = np.sqrt(np.mean((_model(params, _phases(g, u)) - intensity) ** 2, axis=0))
+        params = _fit_params(intensity, model, u)
+        residual = np.sqrt(np.mean((_evaluate(params, model.columns(u)) - intensity) ** 2, axis=0))
         score = float(np.mean(residual ** 2))
         result = FitResult(u=u.reshape(2, nx, ny), params=params,
                            residual=residual.reshape(nx, ny), history=history)
@@ -505,20 +544,23 @@ def groundtruth_displacements(maps: "GroundTruthMaps", xy_structure: np.ndarray)
     }
 
 
-def align_to_reference(u: np.ndarray, reference: np.ndarray,
-                       lattice: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
+def align_to_reference(u: np.ndarray, reference: np.ndarray, lattice: np.ndarray, *,
+                       fit_sign: bool = True, fit_shift: bool = True) -> tuple[np.ndarray, dict[str, Any]]:
     """Fix the gauge of `u` (2, …) against `reference` (2, …): the sign s ∈ {+1, −1} and the
     constant shift U₀ (circular mean of the difference in lattice coordinates) minimising the
     rms of s·U + U₀ − reference modulo `lattice` (rows). Returns the aligned field — the
-    reference plus the minimal-image difference — and {"sign", "shift_A", "rms_A"}."""
+    reference plus the minimal-image difference — and {"sign", "shift_A", "rms_A"}.
+    With fit_sign=False and fit_shift=False only lattice vectors are removed: the absolute
+    comparison of a model that fixes U itself (the library)."""
     lattice = np.asarray(lattice, float)
     inverse = np.linalg.inv(lattice)
     reference_points = np.moveaxis(np.asarray(reference, float), 0, -1).reshape(-1, 2)
     best = None
-    for sign in (1, -1):
+    for sign in ((1, -1) if fit_sign else (1,)):
         difference = sign * np.moveaxis(np.asarray(u, float), 0, -1).reshape(-1, 2) - reference_points
         fractional = difference @ inverse
-        mean = np.angle(np.mean(np.exp(2j * np.pi * fractional), axis=0)) / (2 * np.pi)
+        mean = (np.angle(np.mean(np.exp(2j * np.pi * fractional), axis=0)) / (2 * np.pi)
+                if fit_shift else np.zeros(2))
         residual = fractional - mean
         residual -= np.round(residual)
         residual_A = residual @ lattice
@@ -553,6 +595,8 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
     directory and returns the summary."""
     from wse2_4dstem.config import to_dict
 
+    if cfg.model == "library" and not cfg.library:
+        raise ValueError("model 'library' needs `library` (a 4c run directory or library.npz)")
     if cfg.background not in BACKGROUNDS:
         raise ValueError(f"unknown background {cfg.background!r} (use one of {BACKGROUNDS})")
     scan = load_scan(cfg.run)
@@ -579,17 +623,34 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
     xy_structure = to_structure(points, scan.frame)
     rigid_structure = rigid_twist_displacement(xy_structure, theta)           # (2, nx, ny)
     rigid_scan = np.moveaxis(to_scan_frame(np.moveaxis(rigid_structure, 0, -1), scan.frame), -1, 0)
-    fit = fit_displacement(intensity, disks.g_top, rigid_scan, cfg)
-    u_structure = np.moveaxis(to_structure(np.moveaxis(fit.u, 0, -1), scan.frame), -1, 0)
+    library_meta = None
+    if cfg.model == "library":
+        # U in the structure frame, from the absolute rigid twist (no free shift or sign)
+        from wse2_4dstem.analysis.bragg_library import (LibraryModel, check_matches, disk_indices,
+                                                         load_library)
+
+        library = load_library(cfg.library)
+        check_matches(library, scan)
+        model: DiskModel = LibraryModel(library, disk_indices(disks.g_structure, a), theta)
+        fit = fit_displacement(intensity, model, rigid_structure, cfg)
+        u_structure = fit.u
+        fit.u = np.moveaxis(to_scan_frame(np.moveaxis(u_structure, 0, -1), scan.frame), -1, 0)
+        library_meta = {"path": str(cfg.library), "shifts": int(library.intensity.shape[1]),
+                        "source_run": library.meta.get("run")}
+    else:
+        model = HarmonicModel(disks.g_top, with_sine=cfg.model == "harmonic1")
+        fit = fit_displacement(intensity, model, rigid_scan, cfg)
+        u_structure = np.moveaxis(to_structure(np.moveaxis(fit.u, 0, -1), scan.frame), -1, 0)
 
     summary: dict[str, Any] = {
         "schema_version": BRAGG_SCHEMA_VERSION,
         "run": str(cfg.run), "groundtruth": str(cfg.groundtruth), "config": to_dict(cfg),
         "a_A": a, "theta_deg": theta, "semiangle_mrad": scan.semiangle_mrad,
+        "model": cfg.model, "library": library_meta,
         "disks": [{"family": family, "g_top": [float(v) for v in gt],
                    "splitting_mrad": float(np.linalg.norm(gt - gb) * scan.wavelength_A * 1e3),
                    "pixels": int(count), "disk_over_background": float(ratio),
-                   "A": float(p[0]), "B": float(p[1]), "C": float(p[2])}
+                   **{name: float(value) for name, value in zip(model.param_names, p)}}
                   for family, gb, gt, count, ratio, p in zip(disks.family, disks.g_bottom, disks.g_top,
                                                              masks.sum(axis=(1, 2)), disk_over_background,
                                                              fit.params)],
@@ -615,6 +676,12 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
             summary["comparison"][name] = {**compare(aligned, reference, rigid_structure, a), "gauge": gauge}
             extra[f"u_groundtruth__{name}"] = reference
             extra[f"u_aligned__{name}"] = aligned
+            if cfg.model == "library":
+                absolute, gauge = align_to_reference(u_structure, reference, lattice,
+                                                     fit_sign=False, fit_shift=False)
+                summary["comparison"][name]["absolute"] = {
+                    **compare(absolute, reference, rigid_structure, a), "gauge": gauge}
+                extra[f"u_absolute__{name}"] = absolute
     save_fit(run.path("bragg_fit.npz"), scan, disks, intensity, fit, background, u_structure,
              xy_structure, extra=extra, meta=summary)
     run.write_json("summary.json", summary)
