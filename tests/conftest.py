@@ -55,3 +55,24 @@ def rigid_scan_run(rigid_bilayer, tmp_path_factory):
 @pytest.fixture(scope="session")
 def rigid_scan_run_flipped(rigid_bilayer, tmp_path_factory):
     return _scan_run(tmp_path_factory.mktemp("rigid_scan_flipped"), rigid_bilayer, flipped=True)
+
+
+@pytest.fixture(scope="session")
+def depth_scan_run(tmp_path_factory):
+    """Scan (as above, upright) of a 5° parallel 2+2 stack whose layers carry a known in-plane
+    field f(r) = 0.12 Å·(sin 2πf₁, sin 2πf₂) of the supercell coordinates, scaled by depth:
+    +w[j]·f on the top layer at depth j, −w[j]·f on the bottom one, w = (1, 0.3)."""
+    import numpy as np
+
+    from wse2_4dstem.structures import LAYER, POSITIONS_RIGID
+    from wse2_4dstem.structures.twisted import TwistedStackConfig, build_twisted_stack
+
+    atoms = build_twisted_stack(TwistedStackConfig(theta_deg=5.0, n_bottom=2, n_top=2, interface="parallel"))
+    rigid = np.asarray(atoms.arrays[POSITIONS_RIGID])[:, :2]
+    field = 0.12 * np.sin(2 * np.pi * rigid @ np.linalg.inv(np.asarray(atoms.cell)[:2, :2]))
+    layer = np.asarray(atoms.arrays[LAYER])
+    weight = np.array([1.0, 0.3])[np.where(layer >= 2, layer - 2, 1 - layer)] * np.where(layer >= 2, 1.0, -1.0)
+    positions = atoms.get_positions()
+    positions[:, :2] += weight[:, None] * field
+    atoms.set_positions(positions)
+    return _scan_run(tmp_path_factory.mktemp("depth_scan"), atoms, flipped=False)

@@ -38,6 +38,33 @@ Known approximations: rigid blocks (no relaxation inside a block, which 2c shows
 ~1.4 layers from the interface), the rigid interlayer spacing (2c: 6.6–7.2 Å across the moiré
 at the interface), and plane-wave illumination at normal incidence unless `aperture_samples`
 > 1 (α ≤ 2 mrad; excitation errors across the aperture are small for ≤ 12 layers but not zero).
+
+Depth profile (`depth.profile` ≠ "none"). Rigid blocks fail for 6+6 (2026-11-22): with A, s
+refitted at the *true* 2c interface U the residual is 0.27–0.41, worse than at the plain rigid
+twist (0.17–0.30), because moving whole 6-layer blocks by the interface reconstruction
+overstates it — in 2c it decays over ~1.4 layers. So split U into the rigid twist, known
+absolutely at every position, and the reconstruction d (unknown, |d| ≤ 0.37 Å for 6+6 at 2°,
+0.46 Å for 1+1), and let d fade with depth. Rotating the local top block back by −θ about r
+(as above), top layer t sits at (1 − R⁻¹) r + R⁻¹u_t and bottom layer b at u_b relative to the
+untwisted lattice, so with u_t,j = w_t[j] u_t0 and u_b,j = w_b[j] u_b0 (j = depth from the
+interface, w[0] = 1), exactly:
+
+    V = R⁻¹ U_rigid(r) = (1 − R⁻¹) r,   d = R⁻¹ U − V = R⁻¹u_t0 − u_b0   (library frame)
+    bottom layer at depth j:  shift −(1 − τ) w_b[j] d          (τ: the top block's share of d,
+    top layer at depth j:      shift  V + τ w_t[j] d            R⁻¹u_t0 = τ d, u_b0 = −(1 − τ) d)
+
+The interface registry is V + d = R⁻¹U, as for rigid blocks; τ = 0.5 for equal blocks by
+action–reaction. The library is then L_hk(V, d): Fourier series over the V cell × Chebyshev
+series over the d box [−d_max, d_max]² (d clamped to the box: flat outside), and the 4b model
+reads V from the scan position, so it is position-dependent (DiskModel `index`). With all
+w = 1 it reduces to rigid blocks, L(V, d) = L_rigid(V + d) up to a global translation — the
+identity the tests pin it to. N = 1 per block has only w[0], so 1+1 is unchanged. The weights
+scale the whole of d, including its mean (a block translation would not decay with depth; the
+mean of d was ≈ 0.004 Å in the 6+6 runs).
+
+Weights w: "exponential" w[j] = exp(−j / decay_layers) (a model one could use on experimental
+data), or "groundtruth": measured from a 2c run's per-layer displacement fields (the validation
+check: does the right depth profile at the true d bring the 6+6 residual down to the 1+1 level?).
 """
 from __future__ import annotations
 
@@ -57,9 +84,23 @@ if TYPE_CHECKING:
 
     from wse2_4dstem.runs import Run
 
-LIBRARY_SCHEMA_VERSION = 1
+LIBRARY_SCHEMA_VERSION = 2            # 2: optional depth axes (d_nodes_A); v1 files stay readable
 STACK_VACUUM_A = 10.0                  # only places the layers along z; moire.assemble then
                                        # leaves VACUUM_A above and below, as in the 4a cells
+DEPTH_PROFILES = ("none", "exponential", "groundtruth")
+
+
+@dataclass
+class DepthConfig:
+    """How the reconstruction d fades with depth inside each block (module docstring)."""
+    profile: str = "none"              # none → rigid blocks (the v1 library); exponential; groundtruth
+    decay_layers: float = 1.4          # exponential: w[j] = exp(−j / decay_layers); 2c 6+6 parallel:
+                                       # 1.41 at 1°, 0.77 at 2°, 0.57 at 3° (τ = 0.50 in all three)
+    groundtruth: str = ""              # groundtruth: 2c run directory or groundtruth.npz of the same
+                                       # N+N stack (θ need not match the 4a run, but should)
+    top_share: float | None = 0.5      # τ, the top block's share of d; None → from the 2c maps
+    d_max_A: float = 0.6               # d box half-width (|d| ≤ 0.37 Å for 6+6 at 2°; more at ≤ 1°)
+    d_points: int = 7                  # Chebyshev nodes per d axis → entries = shifts² × d_points²
 
 
 @dataclass
@@ -74,6 +115,7 @@ class BraggLibraryConfig:
     aperture_samples: int = 1          # 1 → normal incidence; n → plane waves on an n-point grid
                                        # inside the probe aperture (radius α), intensities averaged
     n_frozen_phonons: int | None = None   # None → as in the 4a run
+    depth: DepthConfig = field(default_factory=DepthConfig)
 
 
 @dataclass
@@ -82,10 +124,17 @@ class BraggLibrary:
     family: list[str]                  # "10" / "11" per beam
     g_structure: np.ndarray            # (n, 2) 1/Å, structure frame (unflipped)
     shifts_fractional: np.ndarray      # (s, s, 2) shift grid in lattice coordinates
-    intensity: np.ndarray              # (n, s, s) beam intensity per shift (fraction of the incident beam)
+    intensity: np.ndarray              # (n, s, s) beam intensity per shift (fraction of the incident
+                                       # beam); with depth axes (n, s, s, m, m), last two over d_nodes_A
     a_A: float
     meta: dict[str, Any]               # source 4a run, structure info, flipped, energy, α, potential,
-                                       # repeats, aperture tilts, schema version
+                                       # repeats, aperture tilts, schema version; with depth axes also
+                                       # "depth": profile, weights_bottom/top (interface first), top_share
+    d_nodes_A: np.ndarray | None = None   # (m,) Chebyshev nodes of each d axis (Å); None → rigid blocks
+
+    @property
+    def has_depth(self) -> bool:
+        return self.d_nodes_A is not None
 
 
 # --- geometry -----------------------------------------------------------------------------------
@@ -135,9 +184,37 @@ def shifted_stack(structure_info: dict[str, Any], a_A: float, shift_A: np.ndarra
     `build_twisted_stack` at θ = 0 (shared `structures.twisted.stack_layers`), the top block moved
     in-plane by `shift_A` (structure frame), then turned over about x if `flipped` — through
     `moire.assemble` with a zero-thickness exit-side membrane, the 4a code path."""
+    shift = np.asarray(shift_A, float)
+    return _library_stack(structure_info, a_A, lambda layer, block: shift if block == 1 else None,
+                          repeats, flipped)
+
+
+def depth_shifted_stack(structure_info: dict[str, Any], a_A: float, v_A: np.ndarray, d_A: np.ndarray,
+                        weights: "DepthWeights", repeats: list[int], flipped: bool) -> "Atoms":
+    """Like `shifted_stack`, but each layer gets its own in-plane shift (module docstring):
+    bottom layer at depth j → −(1 − τ) w_b[j] d, top layer at depth j → V + τ w_t[j] d (V, d in
+    Å, library frame = structure frame of the untwisted stack). Depth j counts from the
+    interface: bottom layer index n_bottom − 1 − j, top layer index n_bottom + j."""
+    n_bottom, n_top = int(structure_info["n_bottom"]), int(structure_info["n_top"])
+    if len(weights.bottom) != n_bottom or len(weights.top) != n_top:
+        raise ValueError(f"weights for {len(weights.bottom)}+{len(weights.top)} layers, stack is {n_bottom}+{n_top}")
+    v, d, tau = np.asarray(v_A, float), np.asarray(d_A, float), float(weights.top_share)
+
+    def layer_shift(layer: int, block: int) -> np.ndarray:
+        if block == 0:
+            return -(1.0 - tau) * float(weights.bottom[n_bottom - 1 - layer]) * d
+        return v + tau * float(weights.top[layer - n_bottom]) * d
+
+    return _library_stack(structure_info, a_A, layer_shift, repeats, flipped)
+
+
+def _library_stack(structure_info: dict[str, Any], a_A: float, layer_shift, repeats: list[int],
+                   flipped: bool) -> "Atoms":
+    """The untwisted stack of `shifted_stack`, each layer moved in-plane by layer_shift(layer
+    index, block) (None → not moved), wrapped, then assembled (turned over if `flipped`)."""
     from wse2_4dstem.materials import load_material
     from wse2_4dstem.sim import moire
-    from wse2_4dstem.structures import BLOCK
+    from wse2_4dstem.structures import BLOCK, LAYER
     from wse2_4dstem.structures.layers import lattice_vectors
     from wse2_4dstem.structures.stacks import concatenate
     from wse2_4dstem.structures.twisted import lattice_points_in_cell, stack_layers
@@ -152,9 +229,9 @@ def shifted_stack(structure_info: dict[str, Any], a_A: float, shift_A: np.ndarra
     layers, cell_height = stack_layers(material, int(structure_info["n_bottom"]), int(structure_info["n_top"]),
                                        structure_info["interface"], {0: basis, 1: basis},
                                        {0: points, 1: points}, STACK_VACUUM_A)
-    shift = np.asarray(shift_A, float)
     for layer in layers:
-        if int(layer.arrays[BLOCK][0]) == 1:
+        shift = layer_shift(int(layer.arrays[LAYER][0]), int(layer.arrays[BLOCK][0]))
+        if shift is not None:
             positions = layer.get_positions()
             positions[:, :2] += shift
             layer.set_positions(positions)
@@ -165,6 +242,111 @@ def shifted_stack(structure_info: dict[str, Any], a_A: float, shift_A: np.ndarra
                   "a_used": float(a_A), "flipped_about_x": False}
     membrane = moire.MembraneConfig(thickness_A=0.0, side="exit") if flipped else None
     return moire.assemble(atoms, membrane)
+
+
+@dataclass
+class DepthWeights:
+    """w per layer of each block, interface layer first (w[0] = 1), and τ."""
+    bottom: np.ndarray                 # (n_bottom,)
+    top: np.ndarray                    # (n_top,)
+    top_share: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"bottom": [float(v) for v in self.bottom], "top": [float(v) for v in self.top],
+                "top_share": float(self.top_share)}
+
+
+def depth_weights(depth: DepthConfig, structure_info: dict[str, Any]) -> tuple[DepthWeights, dict[str, Any]]:
+    """The weights a library uses, and what to record about them: "none" → all 1 (rigid
+    blocks); "exponential" → exp(−j / λ); "groundtruth" → `depth_weights_from_groundtruth` of
+    `depth.groundtruth`, after checking that its N+N and interface match `structure_info`.
+    τ from the config unless it is None (then from the 2c maps; "groundtruth" only)."""
+    n_bottom, n_top = int(structure_info["n_bottom"]), int(structure_info["n_top"])
+    record: dict[str, Any] = {"profile": depth.profile}
+    if depth.profile not in DEPTH_PROFILES:
+        raise ValueError(f"unknown depth profile {depth.profile!r} (use one of {DEPTH_PROFILES})")
+    if depth.top_share is None and depth.profile != "groundtruth":
+        raise ValueError("depth.top_share: null (from the 2c maps) needs profile 'groundtruth'")
+    if depth.profile == "none":
+        weights = DepthWeights(np.ones(n_bottom), np.ones(n_top), float(depth.top_share))
+    elif depth.profile == "exponential":
+        if not depth.decay_layers > 0:
+            raise ValueError(f"depth.decay_layers must be > 0, got {depth.decay_layers}")
+        record["decay_layers"] = float(depth.decay_layers)
+        weights = DepthWeights(np.exp(-np.arange(n_bottom) / depth.decay_layers),
+                               np.exp(-np.arange(n_top) / depth.decay_layers), float(depth.top_share))
+    else:
+        from wse2_4dstem.groundtruth.fields import load_maps
+
+        if not depth.groundtruth:
+            raise ValueError("depth profile 'groundtruth' needs depth.groundtruth (a 2c run or groundtruth.npz)")
+        path = Path(depth.groundtruth)
+        maps = load_maps(path / "groundtruth.npz" if path.is_dir() else path)
+        info = maps.meta["structure_info"]
+        same = (int(float(info["n_bottom"])) == n_bottom and int(float(info["n_top"])) == n_top
+                and str(info.get("interface")) == str(structure_info.get("interface")))
+        if not same:                                                       # 2c meta stores N as float
+            raise ValueError(f"2c maps {path} are of another stack ({info.get('n_bottom')}+{info.get('n_top')} "
+                             f"{info.get('interface')}; library {n_bottom}+{n_top} {structure_info.get('interface')})")
+        weights, diagnostics = depth_weights_from_groundtruth(maps)
+        if depth.top_share is not None:
+            weights.top_share = float(depth.top_share)
+        record.update({"groundtruth": str(depth.groundtruth),
+                       "groundtruth_theta_deg": float(info["theta_actual"]), "diagnostics": diagnostics})
+    record.update(weights.to_dict())
+    return weights, record
+
+
+def depth_weights_from_groundtruth(maps: Any, samples: int = 60) -> tuple[DepthWeights, dict[str, Any]]:
+    """Measure the depth profile from a 2c run's per-layer in-plane displacement fields
+    (`fields["displacement"]`: the reconstruction, the rigid twist is not in them), sampled on a
+    uniform `samples`² grid of the periodic cell (the 2c grid covers the cell's bounding box and
+    would count parts twice). Per block, with u_0 the interface layer's field (mean removed):
+    w[j] = ⟨u_j · u_0⟩ / ⟨u_0 · u_0⟩ (least-squares projection on the interface pattern), and
+    τ = ⟨R⁻¹u_t0 · d⟩ / ⟨d · d⟩ with d = R⁻¹u_t0 − u_b0. Diagnostics: per layer the fraction of
+    its field the projection explains (1 → a pure scaling of the interface pattern, which the
+    model assumes), the same for τ·d as a description of R⁻¹u_t0, and the rms of u_0 per block."""
+    info = maps.meta["structure_info"]
+    n_bottom, n_top = int(info["n_bottom"]), int(info["n_top"])
+    theta = float(info["theta_actual"])
+    steps = (np.arange(samples) + 0.5) / samples
+    fractional = np.stack(np.meshgrid(steps, steps, indexing="ij"), axis=-1).reshape(-1, 2)
+    points = fractional @ np.asarray(maps.meta["cell_xy_A"], float)
+
+    def field(layer: int) -> np.ndarray:                                   # (P, 2), mean removed
+        u = bi._mean_inplane_displacement(maps, [layer], points)
+        return u - u.mean(axis=0)
+
+    def profile(layers: list[int]) -> tuple[np.ndarray, list[float], np.ndarray]:
+        fields = [field(layer) for layer in layers]                        # interface first
+        reference = fields[0]
+        norm = float(np.sum(reference * reference))
+        if norm <= 0:
+            raise ValueError("the interface layer has no in-plane reconstruction in the 2c maps")
+        weights = np.array([float(np.sum(u * reference)) / norm for u in fields])
+        explained = [float(1 - np.sum((u - w * reference) ** 2) / max(float(np.sum(u * u)), 1e-300))
+                     for u, w in zip(fields, weights)]
+        return weights, explained, reference
+
+    w_bottom, explained_bottom, u_b0 = profile(list(range(n_bottom - 1, -1, -1)))
+    w_top, explained_top, u_t0 = profile(list(range(n_bottom, n_bottom + n_top)))
+    top_back = u_t0 @ bi.rotation(-theta).T                                # R⁻¹ u_t0 (rows)
+    d = top_back - u_b0
+    tau = float(np.sum(top_back * d) / np.sum(d * d))
+    explained_tau = float(1 - np.sum((top_back - tau * d) ** 2) / np.sum(top_back * top_back))
+    diagnostics = {"explained_bottom": explained_bottom, "explained_top": explained_top,
+                   "explained_top_share": explained_tau,
+                   "interface_rms_A": {"bottom": float(np.sqrt(np.mean(np.sum(u_b0 ** 2, axis=1)))),
+                                       "top": float(np.sqrt(np.mean(np.sum(u_t0 ** 2, axis=1))))},
+                   "samples": int(samples)}
+    return DepthWeights(w_bottom, w_top, tau), diagnostics
+
+
+def depth_nodes(d_max_A: float, points: int) -> np.ndarray:
+    """(points,) Chebyshev nodes of the first kind on [−d_max, d_max] (Å), ascending."""
+    if points < 2 or not d_max_A > 0:
+        raise ValueError(f"need d_points ≥ 2 and d_max_A > 0, got {points}, {d_max_A}")
+    return np.sort(d_max_A * np.cos(np.pi * (np.arange(points) + 0.5) / points))
 
 
 def aperture_tilts(semiangle_mrad: float, samples: int) -> np.ndarray:
@@ -234,7 +416,9 @@ def _read_source(cfg: BraggLibraryConfig) -> dict[str, Any]:
 
 def estimate_cost(cfg: BraggLibraryConfig) -> dict[str, Any]:
     """What --dry-run prints: atoms per entry, cell, potential gpts, slices, number of entries
-    (shifts² × tilts × frozen phonons) and the library size."""
+    (shifts² × d_points² with a depth profile, × tilts × frozen phonons), the library size, and
+    the depth weights. 6+6 at 12² × 7² ≈ 7000 entries ≈ 1 h on an A100 (0.5 s per entry with 2
+    frozen phonons, measured 2026-11-22)."""
     from wse2_4dstem.sim.potential import atomic_plane_slices
 
     source = _read_source(cfg)
@@ -247,18 +431,28 @@ def estimate_cost(cfg: BraggLibraryConfig) -> dict[str, Any]:
         n_slices = int(math.ceil(float(cell[2]) / float(potential.slicing)))
     tilts = aperture_tilts(source["semiangle_mrad"], cfg.aperture_samples)
     n_beams = sum(6 for _ in cfg.families)
+    entries = cfg.shifts ** 2
+    cost: dict[str, Any] = {}
+    if cfg.depth.profile != "none":
+        weights, _ = depth_weights(cfg.depth, source["info"])
+        depth_nodes(cfg.depth.d_max_A, cfg.depth.d_points)                  # validates
+        entries *= cfg.depth.d_points ** 2
+        cost["depth"] = {key: [round(v, 3) for v in value] if isinstance(value, list) else round(value, 3)
+                         for key, value in weights.to_dict().items()}
     return {"atoms_per_entry": len(stack), "cell_A": [round(float(v), 2) for v in cell],
             "potential_gpts": [int(math.ceil(v / potential.sampling_A)) for v in cell[:2]],
-            "n_slices": n_slices, "entries": cfg.shifts ** 2, "tilts": len(tilts),
+            "n_slices": n_slices, "entries": entries, "tilts": len(tilts),
             "frozen_phonons": int(potential.n_frozen_phonons),
-            "multislice_runs": cfg.shifts ** 2 * len(tilts) * int(potential.n_frozen_phonons),
-            "library_kB": round(n_beams * cfg.shifts ** 2 * 8 / 1e3, 1)}
+            "multislice_runs": entries * len(tilts) * int(potential.n_frozen_phonons),
+            "library_kB": round(n_beams * entries * 8 / 1e3, 1), **cost}
 
 
 def build_library(cfg: BraggLibraryConfig, run: "Run") -> BraggLibrary:
     """Read the 4a run, loop over the shift grid with `shifted_stack` + `simulate_entry`, and
     write ``library.npz`` after every row of shifts, so an interrupted build resumes (driver
-    --resume) from the first missing row."""
+    --resume) from the first missing row. With a depth profile, each V entry is an m × m block
+    over the d nodes (`depth_shifted_stack`), intensity (n, s, s, m, m), and meta["depth"]
+    records the profile, weights, τ and (for "groundtruth") the 2c source and diagnostics."""
     from wse2_4dstem.config import to_dict
     from wse2_4dstem.materials import load_material
     from wse2_4dstem.structures.layers import lattice_vectors
@@ -275,25 +469,44 @@ def build_library(cfg: BraggLibraryConfig, run: "Run") -> BraggLibrary:
             "semiangle_mrad": source["semiangle_mrad"], "potential": to_dict(source["potential"]),
             "repeats": list(cfg.repeats), "aperture_samples": int(cfg.aperture_samples),
             "tilts_mrad": tilts.tolist(), "families": list(cfg.families)}
+    nodes = None
+    shape: tuple[int, ...] = (len(hk), cfg.shifts, cfg.shifts)
+    if cfg.depth.profile != "none":
+        weights, meta["depth"] = depth_weights(cfg.depth, info)
+        nodes = depth_nodes(cfg.depth.d_max_A, cfg.depth.d_points)
+        meta["depth"].update({"d_max_A": float(cfg.depth.d_max_A), "d_points": int(cfg.depth.d_points)})
+        shape += (len(nodes), len(nodes))
 
     path = run.path("library.npz")
-    intensity = np.full((len(hk), cfg.shifts, cfg.shifts), np.nan)
+    intensity = np.full(shape, np.nan)
     if path.exists():
         previous = load_library(path)
-        if previous.intensity.shape != intensity.shape or not np.array_equal(previous.hk, hk):
-            raise ValueError(f"{path} was built with other shifts or beams; start a new run")
+        same_nodes = (previous.d_nodes_A is None and nodes is None) or (
+            previous.d_nodes_A is not None and nodes is not None and np.allclose(previous.d_nodes_A, nodes))
+        if previous.intensity.shape != intensity.shape or not np.array_equal(previous.hk, hk) or not same_nodes:
+            raise ValueError(f"{path} was built with other shifts, beams or d nodes; start a new run")
+        if previous.meta.get("depth", {}).get("profile", "none") != cfg.depth.profile:
+            raise ValueError(f"{path} was built with another depth profile; start a new run")
         intensity = previous.intensity
     basis = lattice_vectors(a)
     library = BraggLibrary(hk=hk, family=family, g_structure=g, shifts_fractional=grid,
-                           intensity=intensity, a_A=a, meta=meta)
+                           intensity=intensity, a_A=a, meta=meta, d_nodes_A=nodes)
     for row in range(cfg.shifts):
-        if np.isfinite(intensity[:, row, :]).all():
+        if np.isfinite(intensity[:, row]).all():
             continue
         started = time.perf_counter()
         for column in range(cfg.shifts):
-            stack = shifted_stack(info, a, grid[row, column] @ basis, cfg.repeats, flipped)
-            intensity[:, row, column] = simulate_entry(stack, material, source["potential"],
-                                                       source["energy_eV"], spots, tilts)
+            v = grid[row, column] @ basis
+            if nodes is None:
+                stack = shifted_stack(info, a, v, cfg.repeats, flipped)
+                intensity[:, row, column] = simulate_entry(stack, material, source["potential"],
+                                                           source["energy_eV"], spots, tilts)
+                continue
+            for p, d_x in enumerate(nodes):
+                for q, d_y in enumerate(nodes):
+                    stack = depth_shifted_stack(info, a, v, np.array([d_x, d_y]), weights, cfg.repeats, flipped)
+                    intensity[:, row, column, p, q] = simulate_entry(stack, material, source["potential"],
+                                                                     source["energy_eV"], spots, tilts)
         save_library(library, path)
         print(f"[4c] row {row + 1}/{cfg.shifts} ({time.perf_counter() - started:.0f} s)", flush=True)
     return library
@@ -303,28 +516,38 @@ def save_library(library: BraggLibrary, path: str | Path) -> Path:
     """``library.npz``: see docs/data_contracts.md §5."""
     path = Path(path).with_suffix(".npz")
     path.parent.mkdir(parents=True, exist_ok=True)
+    extra = {} if library.d_nodes_A is None else {"d_nodes_A": np.asarray(library.d_nodes_A, float)}
     np.savez_compressed(path, hk=library.hk, family=np.asarray(library.family),
                         g_structure=library.g_structure, shifts_fractional=library.shifts_fractional,
                         intensity=library.intensity, a_A=library.a_A,
-                        meta=json.dumps(library.meta, default=float))
+                        meta=json.dumps(library.meta, default=float), **extra)
     return path
 
 
 def load_library(path: str | Path) -> BraggLibrary:
-    """A library from ``library.npz`` or its run directory."""
+    """A library from ``library.npz`` or its run directory (schema 1 or 2; `d_nodes_A` only
+    in a library with depth axes)."""
     path = Path(path)
     if path.is_dir():
         path = path / "library.npz"
     data = np.load(path.with_suffix(".npz"), allow_pickle=False)
-    return BraggLibrary(hk=data["hk"].astype(int), family=[str(v) for v in data["family"]],
-                        g_structure=data["g_structure"], shifts_fractional=data["shifts_fractional"],
-                        intensity=data["intensity"], a_A=float(data["a_A"]),
-                        meta=json.loads(str(data["meta"])))
+    library = BraggLibrary(hk=data["hk"].astype(int), family=[str(v) for v in data["family"]],
+                           g_structure=data["g_structure"], shifts_fractional=data["shifts_fractional"],
+                           intensity=data["intensity"], a_A=float(data["a_A"]),
+                           meta=json.loads(str(data["meta"])),
+                           d_nodes_A=data["d_nodes_A"] if "d_nodes_A" in data.files else None)
+    expected = 5 if library.has_depth else 3
+    if library.intensity.ndim != expected:
+        raise ValueError(f"{path}: intensity has {library.intensity.ndim} axes, expected {expected}")
+    return library
 
 
 def check_matches(library: BraggLibrary, scan: "bi.ScanData") -> None:
     """Raise unless `library` was built for this 4a scan's stack: N+N, interface, lattice
-    constant, flip, energy (and α if the aperture was sampled); and is complete."""
+    constant, flip, energy (and α if the aperture was sampled); and is complete. Warn if a
+    depth profile measured from 2c comes from a relaxation at another θ."""
+    import warnings
+
     from abtem.core.energy import energy2wavelength
 
     problems = []
@@ -345,6 +568,11 @@ def check_matches(library: BraggLibrary, scan: "bi.ScanData") -> None:
         problems.append("library is incomplete (resume its build)")
     if problems:
         raise ValueError("library does not match this scan: " + "; ".join(problems))
+    theta_2c = library.meta.get("depth", {}).get("groundtruth_theta_deg")
+    theta_scan = scan.structure_info.get("theta_actual")
+    if theta_2c is not None and theta_scan is not None and abs(float(theta_2c) - float(theta_scan)) > 1e-3:
+        warnings.warn(f"the library's depth profile was measured at θ = {theta_2c:.3f}° (2c), the scan "
+                      f"is at {float(theta_scan):.3f}°", stacklevel=2)
 
 
 # --- the model for 4b -----------------------------------------------------------------------------
@@ -400,10 +628,123 @@ class LibraryModel(bi.DiskModel):
                                 for j in range(2)], axis=-1)                     # (n, P, 2) ∂/∂f_j
         return by_fraction @ self._to_fractional.T                                # ∂/∂U_l = Σ_j ∂/∂f_j F[l, j]
 
-    def columns(self, u: np.ndarray) -> np.ndarray:
+    def columns(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:
         values = self.values(u)
         return np.stack([np.ones_like(values), values], axis=-1)
 
-    def derivatives(self, u: np.ndarray) -> np.ndarray:
+    def derivatives(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:
         gradients = self.gradients(u)
+        return np.stack([np.zeros_like(gradients), gradients], axis=-2)
+
+
+class DepthLibraryModel(bi.DiskModel):
+    """Columns [1, L_hk(V(r), d)] for a library with depth axes, with U (structure frame) the fit
+    variable as for `LibraryModel`, so 4b's fit, smoothing and comparison are unchanged:
+    V = R⁻¹ U_rigid(r) at each scan position (fixed, from `u_rigid` at construction) and
+    d = R⁻¹ U − V. The model therefore depends on the position: `columns`/`derivatives` take
+    the scan-position `index` of the columns of `u` (None → all, in order).
+
+    L_hk(V, d) = Re Σ_m Σ_pq c_mpq exp(2πi m·f(V)) T_p(d_x / d_max) T_q(d_y / d_max): the 2D
+    Fourier series of `LibraryModel` over V times a tensor Chebyshev series over the d box
+    (coefficients from the values at the Chebyshev nodes, exact there). V is fixed per position,
+    so the Fourier sum is done once at construction: G_npq(r) = Re Σ_m c_mpq exp(2πi m·f(V(r))).
+    ∂L/∂U = ∂L/∂d · R⁻¹ (V does not depend on U). Outside the box d is clamped to it (flat, zero
+    gradient across the edge), so the fit cannot exploit the series' extrapolation."""
+
+    param_names = ("A", "s")
+    shift_invariant = False
+
+    def __init__(self, library: BraggLibrary, hk: np.ndarray, theta_deg: float, u_rigid: np.ndarray):
+        from numpy.polynomial import chebyshev
+
+        from wse2_4dstem.structures.layers import lattice_vectors
+
+        if not library.has_depth:
+            raise ValueError("this library has no depth axes: use LibraryModel")
+        hk = np.asarray(hk, int)
+        index = []
+        for row in hk:
+            match = np.flatnonzero((library.hk == row).all(axis=1))
+            if not len(match):
+                raise ValueError(f"the library has no beam hk = {tuple(row)} (beams: {library.hk.tolist()})")
+            index.append(int(match[0]))
+        values = np.asarray(library.intensity, float)[index]                  # (n, s, s, m, m)
+        if not np.isfinite(values).all():
+            raise ValueError("the library is incomplete")
+        n, shifts, m = values.shape[0], values.shape[1], values.shape[3]
+        nodes = np.asarray(library.d_nodes_A, float)
+        self.d_max_A = float(library.meta.get("depth", {}).get("d_max_A", np.max(np.abs(nodes)) /
+                                                               math.cos(math.pi / (2 * m))))
+        # Chebyshev coefficients over the two d axes: values at nodes = T · c  →  c = T⁻¹ · values
+        inverse = np.linalg.inv(chebyshev.chebvander(nodes / self.d_max_A, m - 1))       # (m, m)
+        fourier = np.fft.fft2(values, axes=(1, 2)) / shifts ** 2                       # (n, s, s, m, m)
+        coefficients = np.einsum("pk,ql,nijkl->nijpq", inverse, inverse, fourier)
+        frequencies = np.rint(np.fft.fftfreq(shifts, d=1.0 / shifts)).astype(int)
+        first, second = np.meshgrid(frequencies, frequencies, indexing="ij")
+        modes = np.stack([first.ravel(), second.ravel()], axis=1).astype(float)        # (K, 2)
+
+        basis = lattice_vectors(library.a_A)
+        self._rotate_back = bi.rotation(-theta_deg)                                     # R⁻¹
+        u_rigid = np.asarray(u_rigid, float).reshape(2, -1)
+        self._v = u_rigid.T @ self._rotate_back.T                                       # (P, 2) V = R⁻¹U_rigid
+        exponentials = np.exp(2j * np.pi * (self._v @ np.linalg.inv(basis)) @ modes.T)  # (P, K)
+        flat = coefficients.reshape(n, shifts * shifts, m * m)                         # (n, K, m²)
+        self._g = np.real(np.einsum("pk,nkq->npq", exponentials, flat)).reshape(n, -1, m, m)
+        self._degree = m - 1
+        # derivative of the Chebyshev basis: dT_p/dx = Σ_k T_k(x) D[k, p]
+        self._derivative = np.zeros((m, m))
+        for p in range(m):
+            unit = np.zeros(m)
+            unit[p] = 1.0
+            der = chebyshev.chebder(unit)
+            self._derivative[:len(der), p] = der
+        self.lattice_basis = basis @ bi.rotation(theta_deg).T                          # top lattice
+        self.max_step_A = 0.1 * math.sqrt(3.0) * library.a_A / 4.0
+
+    def _positions(self, u: np.ndarray, index: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+        u = np.asarray(u, float)
+        index = np.arange(self._v.shape[0]) if index is None else np.asarray(index, int)
+        if u.shape[1] != len(index):
+            raise ValueError(f"{u.shape[1]} values of U for {len(index)} positions")
+        return u, index
+
+    def _d(self, u: np.ndarray, index: np.ndarray) -> np.ndarray:
+        """(P, 2) d = R⁻¹U − V in units of d_max (unclamped)."""
+        return (u.T @ self._rotate_back.T - self._v[index]) / self.d_max_A
+
+    def _bases(self, scaled: np.ndarray):
+        from numpy.polynomial import chebyshev
+
+        clamped = np.clip(scaled, -1.0, 1.0)
+        tx = chebyshev.chebvander(clamped[:, 0], self._degree)                        # (P, m)
+        ty = chebyshev.chebvander(clamped[:, 1], self._degree)
+        inside = np.abs(scaled) <= 1.0                                                 # (P, 2)
+        return tx, ty, tx @ self._derivative * inside[:, :1], ty @ self._derivative * inside[:, 1:]
+
+    def values(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:
+        """(n, P) L_hk(V, d) for U (2, P), Å, structure frame, at scan positions `index`."""
+        u, index = self._positions(u, index)
+        tx, ty, _, _ = self._bases(self._d(u, index))
+        return np.einsum("npab,pa,pb->np", self._g[:, index], tx, ty)
+
+    def gradients(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:
+        """(n, P, 2) ∂L_hk/∂U."""
+        u, index = self._positions(u, index)
+        tx, ty, dtx, dty = self._bases(self._d(u, index))
+        g = self._g[:, index]
+        by_d = np.stack([np.einsum("npab,pa,pb->np", g, dtx, ty),
+                         np.einsum("npab,pa,pb->np", g, tx, dty)], axis=-1) / self.d_max_A
+        return by_d @ self._rotate_back                                                # ∂d_k/∂U_l = R⁻¹[k, l]
+
+    def outside_box(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:
+        """(P,) True where d leaves [−d_max, d_max]²."""
+        u, index = self._positions(u, index)
+        return np.any(np.abs(self._d(u, index)) > 1.0, axis=1)
+
+    def columns(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:
+        values = self.values(u, index)
+        return np.stack([np.ones_like(values), values], axis=-1)
+
+    def derivatives(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:
+        gradients = self.gradients(u, index)
         return np.stack([np.zeros_like(gradients), gradients], axis=-2)

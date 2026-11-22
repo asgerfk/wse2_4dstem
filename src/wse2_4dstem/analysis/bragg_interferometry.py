@@ -300,16 +300,21 @@ class DiskModel:
     Attributes: `param_names` (k names), `shift_invariant` (a constant shift of U is absorbed by
     the parameters: the fit then resets the mean of U), `lattice_basis` (rows: the lattice U is
     periodic in, same frame as U), `max_step_A` (largest Gauss–Newton step per position).
+
+    `index` (P,) gives the scan positions (flat, as in the fit) of the columns of `u`, for
+    models that depend on the position (`bragg_library.DepthLibraryModel`); None → all
+    positions in order. Position-independent models ignore it. Only the line search of
+    `_fit_positions` evaluates subsets of positions; everything else passes all of them.
     """
     param_names: tuple[str, ...] = ()
     shift_invariant: bool = False
     lattice_basis: np.ndarray
     max_step_A: float
 
-    def columns(self, u: np.ndarray) -> np.ndarray:          # (n, P, k)
+    def columns(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:      # (n, P, k)
         raise NotImplementedError
 
-    def derivatives(self, u: np.ndarray) -> np.ndarray:      # (n, P, k, 2)
+    def derivatives(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:  # (n, P, k, 2)
         raise NotImplementedError
 
 
@@ -325,12 +330,12 @@ class HarmonicModel(DiskModel):
         self.lattice_basis = _real_basis(self.g)
         self.max_step_A = 0.1 / float(np.max(np.linalg.norm(self.g, axis=1)))   # a tenth of the shortest fringe
 
-    def columns(self, u: np.ndarray) -> np.ndarray:
+    def columns(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:
         phase = 2.0 * np.pi * (self.g @ u)                                       # (n, P)
         parts = [np.ones_like(phase), np.cos(phase)] + ([np.sin(phase)] if self.with_sine else [])
         return np.stack(parts, axis=-1)
 
-    def derivatives(self, u: np.ndarray) -> np.ndarray:
+    def derivatives(self, u: np.ndarray, index: np.ndarray | None = None) -> np.ndarray:
         phase = 2.0 * np.pi * (self.g @ u)
         gradient = 2.0 * np.pi * self.g[:, None, :]                              # (n, 1, 2)
         parts = [np.zeros(phase.shape + (2,)), -np.sin(phase)[..., None] * gradient]
@@ -350,8 +355,9 @@ def _evaluate(params: np.ndarray, columns: np.ndarray) -> np.ndarray:
     return np.einsum("nk,npk->np", params, columns)
 
 
-def _misfit(intensity: np.ndarray, model: DiskModel, params: np.ndarray, u: np.ndarray) -> np.ndarray:
-    return np.sum((_evaluate(params, model.columns(u)) - intensity) ** 2, axis=0)   # (P,)
+def _misfit(intensity: np.ndarray, model: DiskModel, params: np.ndarray, u: np.ndarray,
+            index: np.ndarray | None = None) -> np.ndarray:
+    return np.sum((_evaluate(params, model.columns(u, index)) - intensity) ** 2, axis=0)   # (P,)
 
 
 def _jacobian(model: DiskModel, params: np.ndarray, u: np.ndarray) -> np.ndarray:
@@ -394,13 +400,14 @@ def _fit_positions(intensity: np.ndarray, model: DiskModel, params: np.ndarray, 
     """Damped Gauss–Newton on U at every position at once, minimising misfit + weight·|U −
     target|² (the smoothness penalty, `target` = neighbour mean; weight 0 → none), with a
     per-position backtracking line search: a step is kept only where it lowers that
-    position's objective (halved up to `halvings` times otherwise), so nothing oscillates; (2, P)."""
+    position's objective (halved up to `halvings` times otherwise), so nothing oscillates; (2, P).
+    `objective` hands the evaluated positions to the model as `index`."""
     u = u.copy()
     target = u if target is None else target
 
     def objective(columns, values):
         penalty = weight * np.sum((values - target[:, columns]) ** 2, axis=0) if weight else 0.0
-        return _misfit(intensity[:, columns], model, params, values) + penalty
+        return _misfit(intensity[:, columns], model, params, values, index=columns) + penalty
 
     current = objective(np.arange(u.shape[1]), u)
     for _ in range(steps):
@@ -572,6 +579,20 @@ def align_to_reference(u: np.ndarray, reference: np.ndarray, lattice: np.ndarray
     return aligned, {"sign": int(sign), "shift_A": [float(v) for v in shift], "rms_A": rms}
 
 
+def residual_at(intensities: np.ndarray, model: DiskModel, u: np.ndarray) -> float:
+    """Model error without the fit: the rms residual (relative to each disk's mean, as
+    `FitResult.residual`) of `model` at a *given* U (2, nx, ny) — e.g. the 2c reference in the
+    model's frame — with only the per-disk linear parameters refitted. Above the fitted residual
+    by little → the fit is not stuck; well above the rigid twist's → the model cannot describe
+    the data even at the right U (6+6 with rigid blocks, 2026-11-22: 0.27–0.41 at the 2c
+    interface vs 0.17–0.30 at the rigid twist)."""
+    n = intensities.shape[0]
+    intensity = (intensities / intensities.mean(axis=(1, 2), keepdims=True)).reshape(n, -1)
+    values = np.asarray(u, float).reshape(2, -1)
+    params = _fit_params(intensity, model, values)
+    return float(np.sqrt(np.mean((_evaluate(params, model.columns(values)) - intensity) ** 2)))
+
+
 def compare(aligned: np.ndarray, reference: np.ndarray, rigid: np.ndarray, a_A: float) -> dict[str, float]:
     """Error statistics of an aligned field against a reference (both (2, …), Å):
     rms and 95th percentile of |U − U_ref|, the rms of the reference's reconstruction part
@@ -631,12 +652,23 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
 
         library = load_library(cfg.library)
         check_matches(library, scan)
-        model: DiskModel = LibraryModel(library, disk_indices(disks.g_structure, a), theta)
+        hk = disk_indices(disks.g_structure, a)
+        if library.has_depth:
+            from wse2_4dstem.analysis.bragg_library import DepthLibraryModel
+
+            model: DiskModel = DepthLibraryModel(library, hk, theta, rigid_structure.reshape(2, -1))
+        else:
+            model = LibraryModel(library, hk, theta)
         fit = fit_displacement(intensity, model, rigid_structure, cfg)
         u_structure = fit.u
         fit.u = np.moveaxis(to_scan_frame(np.moveaxis(u_structure, 0, -1), scan.frame), -1, 0)
         library_meta = {"path": str(cfg.library), "shifts": int(library.intensity.shape[1]),
                         "source_run": library.meta.get("run")}
+        if library.has_depth:
+            library_meta["depth"] = {key: library.meta["depth"].get(key) for key in
+                                     ("profile", "top", "bottom", "top_share", "d_max_A", "d_points")}
+            library_meta["depth"]["outside_box_fraction"] = float(
+                np.mean(model.outside_box(u_structure.reshape(2, -1))))
     else:
         model = HarmonicModel(disks.g_top, with_sine=cfg.model == "harmonic1")
         fit = fit_displacement(intensity, model, rigid_scan, cfg)
@@ -674,6 +706,17 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
         for name, reference in references.items():
             aligned, gauge = align_to_reference(u_structure, reference, lattice)
             summary["comparison"][name] = {**compare(aligned, reference, rigid_structure, a), "gauge": gauge}
+            # the model's own residual at the reference and at the rigid twist (A, s refitted only):
+            # library models take structure-frame U as is; harmonic ones the reference in the fit's
+            # gauge (s·U + U₀ ≈ reference → U ≈ s·(reference − U₀)), in the 4a frame
+            if cfg.model == "library":
+                at_reference, at_rigid = reference, rigid_structure
+            else:
+                in_gauge = gauge["sign"] * (reference - np.asarray(gauge["shift_A"])[:, None, None])
+                at_reference = np.moveaxis(to_scan_frame(np.moveaxis(in_gauge, 0, -1), scan.frame), -1, 0)
+                at_rigid = rigid_scan
+            summary["comparison"][name]["residual_at_reference"] = residual_at(intensity, model, at_reference)
+            summary["comparison"][name]["residual_at_rigid"] = residual_at(intensity, model, at_rigid)
             extra[f"u_groundtruth__{name}"] = reference
             extra[f"u_aligned__{name}"] = aligned
             if cfg.model == "library":

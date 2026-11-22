@@ -1,0 +1,8 @@
+# Depth-profile library with the weights measured from the 2c maps of the scanned relaxation
+# (the validation check: does the right depth profile describe the 6+6 data?). Set the 4a run
+# and the 2c run of the same cell:
+#   --set run=<4a run dir> --set depth.groundtruth=<2c run dir>
+# 12² × 7² = 7056 entries: ≈ 1 h for 6+6 on an A100.
+extends: bragg_library/default.yaml
+depth:
+  profile: groundtruth

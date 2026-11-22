@@ -81,9 +81,12 @@ U = (R − 1) r + u_top − R u_bottom; the model phase of each disk is 2π g_to
 
 With model `library` (task 4c), U is fitted in the structure frame from the absolute rigid
 start, `u` is its 4a-frame copy, and `meta` also names the library and holds the absolute
-comparison (lattice translations only) next to the gauge-aligned one.
+comparison (lattice translations only) next to the gauge-aligned one; with a depth library it
+also holds the depth profile and the fraction of positions whose d left the d box. For every
+model, each reference's comparison has `residual_at_reference` and `residual_at_rigid`: the
+model's residual at that U with only the per-disk linear parameters refitted.
 
-## 5. Bragg-beam library (`library.npz`) — `library_schema_version = 1`
+## 5. Bragg-beam library (`library.npz`) — `library_schema_version = 2`
 
 Written by `wse2_4dstem.analysis.bragg_library.save_library` (task 4c), read by `load_library`
 and by 4b's model `library`. Beam intensities of an untwisted N+N stack (the twisted builder's
@@ -95,6 +98,11 @@ layers at θ = 0) whose top block is shifted by U, plane-wave illumination, matc
 | `family` | Beam family per beam, `"10"` / `"11"` |
 | `g_structure` | (n, 2) beam vectors (1/Å, no 2π), structure frame, unflipped |
 | `shifts_fractional` | (s, s, 2) shift grid in lattice coordinates (U = f₁ a1 + f₂ a2) |
-| `intensity` | (n, s, s) Bragg intensity per beam and shift, fraction of the incident beam; NaN where a resumed build has not reached yet |
+| `intensity` | (n, s, s) Bragg intensity per beam and shift, fraction of the incident beam; with depth axes (n, s, s, m, m) over (V, d_x, d_y); NaN where a resumed build has not reached yet |
+| `d_nodes_A` | Only with a depth profile: (m,) Chebyshev nodes of each reconstruction axis d (Å, library frame), ascending |
 | `a_A` | Lattice constant used (Å) |
-| `meta` | JSON string: schema version, source 4a run, structure info, `flipped`, energy, α, potential settings, repeats, aperture tilts, frozen phonons, git state |
+| `meta` | JSON string: schema version, source 4a run, structure info, `flipped`, energy, α, potential settings, repeats, aperture tilts, frozen phonons, git state; with depth axes also `depth`: profile, weights `bottom`/`top` (interface layer first), `top_share` τ, `d_max_A`, `d_points`, and for a 2c-measured profile its source, θ and diagnostics |
+
+Version 2 added the optional depth axes (`depth.profile` ≠ `none`, see the `bragg_library` module
+docstring: the top layer at depth j is shifted by V + τ w_t[j] d, the bottom one by
+−(1 − τ) w_b[j] d). Version-1 files (no depth axes) are still read.

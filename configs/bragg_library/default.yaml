@@ -8,3 +8,11 @@ repeats: [8, 5]            # orthogonal cells per direction: 26 × 28 Å
 families: ["10", "11"]
 aperture_samples: 1        # 1 → normal incidence only
 n_frozen_phonons: null     # null → as in the 4a run
+depth:                     # how the reconstruction d fades inside each block
+  profile: none            # none → rigid blocks; exponential; groundtruth (from a 2c run)
+  decay_layers: 1.4        # exponential: w[j] = exp(−j / decay_layers), j = 0 at the interface;
+                           # 2c 6+6 (parallel): 1.41 at 1°, 0.77 at 2°, 0.57 at 3°
+  groundtruth: ""          # groundtruth: 2c run directory or groundtruth.npz of the same N+N stack
+  top_share: 0.5           # top block's share of d; null → from the 2c maps (groundtruth only)
+  d_max_A: 0.6             # d box half-width (|d| ≤ 0.37 Å for 6+6 at 2°, 0.46 Å for 1+1)
+  d_points: 7              # Chebyshev nodes per d axis → shifts² × d_points² entries
