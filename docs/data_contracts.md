@@ -101,8 +101,10 @@ layers at θ = 0) whose top block is shifted by U, plane-wave illumination, matc
 | `intensity` | (n, s, s) Bragg intensity per beam and shift, fraction of the incident beam; with depth axes (n, s, s, m, m) over (V, d_x, d_y); NaN where a resumed build has not reached yet |
 | `d_nodes_A` | Only with a depth profile: (m,) Chebyshev nodes of each reconstruction axis d (Å, library frame), ascending |
 | `a_A` | Lattice constant used (Å) |
-| `meta` | JSON string: schema version, source 4a run, structure info, `flipped`, energy, α, potential settings, repeats, aperture tilts, frozen phonons, git state; with depth axes also `depth`: profile, weights `bottom`/`top` (interface layer first), `top_share` τ, `d_max_A`, `d_points`, and for a 2c-measured profile its source, θ and diagnostics |
+| `meta` | JSON string: schema version, source 4a run, structure info, `flipped`, energy, α, potential settings, repeats, aperture tilts, frozen phonons, git state; with depth axes also `depth`: profile, weights `bottom`/`top` (interface layer first), `top_share` τ, `d_max_A`, `d_points`, and for a 2c-measured profile its source, θ and diagnostics; with relaxed plane heights also `vertical`: `source`, `structure`, `theta_deg`, `gaps_A` (L − 1 metal-to-metal), `below_A` and `above_A` (L metal-to-chalcogen), bottom layer first |
 
 Version 2 added the optional depth axes (`depth.profile` ≠ `none`, see the `bragg_library` module
 docstring: the top layer at depth j is shifted by V + τ w_t[j] d, the bottom one by
-−(1 − τ) w_b[j] d). Version-1 files (no depth axes) are still read.
+−(1 − τ) w_b[j] d). Version-1 files (no depth axes) are still read. The optional `meta.vertical`
+needs no version bump: arrays and readers are unchanged, and a library without it used the
+material heights.

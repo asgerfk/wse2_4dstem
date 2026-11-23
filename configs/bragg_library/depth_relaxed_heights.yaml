@@ -1,0 +1,7 @@
+# Depth-profile library (weights from 2c) with the atomic-plane heights of the relaxed structure
+# the 4a run scanned. Set the 4a run and the 2c run of the same cell:
+#   --set run=<4a run dir> --set depth.groundtruth=<2c run dir>
+# If the structure path recorded by the 4a run is not valid here: --set vertical.structure=<extxyz>
+extends: bragg_library/depth_groundtruth.yaml
+vertical:
+  source: relaxed

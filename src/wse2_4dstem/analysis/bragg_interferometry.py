@@ -663,9 +663,10 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
         u_structure = fit.u
         fit.u = np.moveaxis(to_scan_frame(np.moveaxis(u_structure, 0, -1), scan.frame), -1, 0)
         library_meta = {"path": str(cfg.library), "shifts": int(library.intensity.shape[1]),
-                        "source_run": library.meta.get("run")}
+                        "source_run": library.meta.get("run"),
+                        "vertical": library.meta.get("vertical", {"source": "material"})}
         if library.has_depth:
-            library_meta["depth"] = {key: library.meta["depth"].get(key) for key in
+            library_meta["depth"] ={key: library.meta["depth"].get(key) for key in
                                      ("profile", "top", "bottom", "top_share", "d_max_A", "d_points")}
             library_meta["depth"]["outside_box_fraction"] = float(
                 np.mean(model.outside_box(u_structure.reshape(2, -1))))

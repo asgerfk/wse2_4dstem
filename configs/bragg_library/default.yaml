@@ -16,3 +16,6 @@ depth:                     # how the reconstruction d fades inside each block
   top_share: 0.5           # top block's share of d; null → from the 2c maps (groundtruth only)
   d_max_A: 0.6             # d box half-width (|d| ≤ 0.37 Å for 6+6 at 2°, 0.46 Å for 1+1)
   d_points: 7              # Chebyshev nodes per d axis → shifts² × d_points² entries
+vertical:                  # heights of the atomic planes in the library stack
+  source: material         # material → material file at every layer; relaxed → mean plane heights
+  structure: ""            # relaxed: extxyz of the same N+N stack; "" → the 4a run's structure

@@ -35,8 +35,8 @@ rotation, and in-plane rotations only move the spots. So the library stack is tu
 its own x axis (as `moire.assemble` does: y → −y, z → −z) and beam hk is read at (g_x, −g_y).
 
 Known approximations: rigid blocks (no relaxation inside a block, which 2c shows decays over
-~1.4 layers from the interface), the rigid interlayer spacing (2c: 6.6–7.2 Å across the moiré
-at the interface), and plane-wave illumination at normal incidence unless `aperture_samples`
+~1.4 layers from the interface), one height per atomic plane (2c: the interface spacing varies
+over 6.6–7.2 Å across the moiré; see "Vertical geometry"), and plane-wave illumination at normal incidence unless `aperture_samples`
 > 1 (α ≤ 2 mrad; excitation errors across the aperture are small for ≤ 12 layers but not zero).
 
 Depth profile (`depth.profile` ≠ "none"). Rigid blocks fail for 6+6 (2026-11-22): with A, s
@@ -65,6 +65,15 @@ mean of d was ≈ 0.004 Å in the 6+6 runs).
 Weights w: "exponential" w[j] = exp(−j / decay_layers) (a model one could use on experimental
 data), or "groundtruth": measured from a 2c run's per-layer displacement fields (the validation
 check: does the right depth profile at the true d bring the 6+6 residual down to the 1+1 level?).
+
+Vertical geometry (`vertical.source`). "material" builds every
+layer from the material values: W–W 6.48 Å, W–Se 1.67 Å (Se–Se across a layer 3.34 Å, across a
+van der Waals gap 3.14 Å). The relaxed parallel 6+6 at 2° has W–W 6.620–6.625 Å inside the
+blocks and 6.784 Å at the twisted interface, W–Se 1.643–1.644 Å (Se–Se across a layer 3.286 Å),
+and Se–Se across a gap of 3.334–3.339 Å inside the blocks and 3.498 Å at the interface. "relaxed"
+builds the library stack from the mean height of each atomic plane of a relaxed structure, by
+default the one the 4a run scanned. The heights are means over the moiré: the variation of the
+interface gap with registry (6.64–7.15 Å) stays outside the model.
 """
 from __future__ import annotations
 
@@ -88,6 +97,7 @@ LIBRARY_SCHEMA_VERSION = 2            # 2: optional depth axes (d_nodes_A); v1 f
 STACK_VACUUM_A = 10.0                  # only places the layers along z; moire.assemble then
                                        # leaves VACUUM_A above and below, as in the 4a cells
 DEPTH_PROFILES = ("none", "exponential", "groundtruth")
+VERTICAL_SOURCES = ("material", "relaxed")
 
 
 @dataclass
@@ -104,6 +114,15 @@ class DepthConfig:
 
 
 @dataclass
+class VerticalConfig:
+    """Where the heights of the library's atomic planes come from (module docstring)."""
+    source: str = "material"           # material → the values of the material file at every layer;
+                                       # relaxed → mean plane heights of a relaxed structure
+    structure: str = ""                # relaxed: extxyz of the same N+N stack; "" → the structure
+                                       # recorded by the 4a run
+
+
+@dataclass
 class BraggLibraryConfig:
     """Config for scripts/04c_bragg_library.py."""
     run: str = ""                      # 4a run the library must match: structure info (N+N,
@@ -116,6 +135,7 @@ class BraggLibraryConfig:
                                        # inside the probe aperture (radius α), intensities averaged
     n_frozen_phonons: int | None = None   # None → as in the 4a run
     depth: DepthConfig = field(default_factory=DepthConfig)
+    vertical: VerticalConfig = field(default_factory=VerticalConfig)
 
 
 @dataclass
@@ -179,18 +199,20 @@ def spot_positions(g_structure: np.ndarray, flipped: bool) -> np.ndarray:
 
 
 def shifted_stack(structure_info: dict[str, Any], a_A: float, shift_A: np.ndarray,
-                  repeats: list[int], flipped: bool) -> "Atoms":
+                  repeats: list[int], flipped: bool, vertical: "VerticalProfile | None" = None) -> "Atoms":
     """Untwisted N+N stack in an orthogonal (repeats[0]·a) × (repeats[1]·a√3) cell: the layers of
     `build_twisted_stack` at θ = 0 (shared `structures.twisted.stack_layers`), the top block moved
     in-plane by `shift_A` (structure frame), then turned over about x if `flipped` — through
-    `moire.assemble` with a zero-thickness exit-side membrane, the 4a code path."""
+    `moire.assemble` with a zero-thickness exit-side membrane, the 4a code path. `vertical`
+    replaces the material plane heights (None → unchanged)."""
     shift = np.asarray(shift_A, float)
     return _library_stack(structure_info, a_A, lambda layer, block: shift if block == 1 else None,
-                          repeats, flipped)
+                          repeats, flipped, vertical)
 
 
 def depth_shifted_stack(structure_info: dict[str, Any], a_A: float, v_A: np.ndarray, d_A: np.ndarray,
-                        weights: "DepthWeights", repeats: list[int], flipped: bool) -> "Atoms":
+                        weights: "DepthWeights", repeats: list[int], flipped: bool,
+                        vertical: "VerticalProfile | None" = None) -> "Atoms":
     """Like `shifted_stack`, but each layer gets its own in-plane shift (module docstring):
     bottom layer at depth j → −(1 − τ) w_b[j] d, top layer at depth j → V + τ w_t[j] d (V, d in
     Å, library frame = structure frame of the untwisted stack). Depth j counts from the
@@ -205,13 +227,14 @@ def depth_shifted_stack(structure_info: dict[str, Any], a_A: float, v_A: np.ndar
             return -(1.0 - tau) * float(weights.bottom[n_bottom - 1 - layer]) * d
         return v + tau * float(weights.top[layer - n_bottom]) * d
 
-    return _library_stack(structure_info, a_A, layer_shift, repeats, flipped)
+    return _library_stack(structure_info, a_A, layer_shift, repeats, flipped, vertical)
 
 
 def _library_stack(structure_info: dict[str, Any], a_A: float, layer_shift, repeats: list[int],
-                   flipped: bool) -> "Atoms":
+                   flipped: bool, vertical: "VerticalProfile | None" = None) -> "Atoms":
     """The untwisted stack of `shifted_stack`, each layer moved in-plane by layer_shift(layer
-    index, block) (None → not moved), wrapped, then assembled (turned over if `flipped`)."""
+    index, block) (None → not moved) and to the heights of `vertical` (None → material values),
+    wrapped, then assembled (turned over if `flipped`)."""
     from wse2_4dstem.materials import load_material
     from wse2_4dstem.sim import moire
     from wse2_4dstem.structures import BLOCK, LAYER
@@ -229,6 +252,8 @@ def _library_stack(structure_info: dict[str, Any], a_A: float, layer_shift, repe
     layers, cell_height = stack_layers(material, int(structure_info["n_bottom"]), int(structure_info["n_top"]),
                                        structure_info["interface"], {0: basis, 1: basis},
                                        {0: points, 1: points}, STACK_VACUUM_A)
+    if vertical is not None:                                               # before atoms.wrap():
+        cell_height = apply_vertical_profile(layers, vertical, STACK_VACUUM_A)  # the cell must fit
     for layer in layers:
         shift = layer_shift(int(layer.arrays[LAYER][0]), int(layer.arrays[BLOCK][0]))
         if shift is not None:
@@ -349,6 +374,107 @@ def depth_nodes(d_max_A: float, points: int) -> np.ndarray:
     return np.sort(d_max_A * np.cos(np.pi * (np.arange(points) + 0.5) / points))
 
 
+@dataclass
+class VerticalProfile:
+    """Mean heights of the atomic planes of an N+N stack, bottom layer first (Å)."""
+    gaps_A: np.ndarray                 # (L − 1,) metal plane of layer i + 1 minus metal plane of i
+    below_A: np.ndarray                # (L,) metal plane minus the chalcogen plane below it
+    above_A: np.ndarray                # (L,) chalcogen plane above the metal minus the metal plane
+
+    def to_dict(self) -> dict[str, list[float]]:
+        return {"gaps_A": [float(v) for v in self.gaps_A], "below_A": [float(v) for v in self.below_A],
+                "above_A": [float(v) for v in self.above_A]}
+
+
+def vertical_profile(cfg: VerticalConfig, source: dict[str, Any]) -> tuple[VerticalProfile | None, dict[str, Any]]:
+    """The heights a library uses, and what to record about them. "material" → (None, record):
+    the stack builder's own values, so existing libraries stay reproducible. "relaxed" → read
+    `cfg.structure` (or `source["structure"]`, the 4a run's input), check its N+N, interface
+    and material against `source["info"]`, and return `vertical_profile_from_atoms`."""
+    if cfg.source not in VERTICAL_SOURCES:
+        raise ValueError(f"unknown vertical source {cfg.source!r} (use one of {VERTICAL_SOURCES})")
+    if cfg.source == "material":
+        return None, {"source": "material"}
+
+    from wse2_4dstem.structures.io import read_structure
+
+    path = cfg.structure or str(source.get("structure", ""))
+    if not path:
+        raise ValueError("vertical source 'relaxed' needs vertical.structure (the 4a run records no structure)")
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"relaxed structure {path} not found; set vertical.structure to its "
+                                f"location on this machine")
+    atoms = read_structure(path)
+    info = source["info"]
+    problems = [f"{key}: structure {atoms.info.get(key)}, library {info.get(key)}"
+                for key in ("n_bottom", "n_top") if int(atoms.info[key]) != int(info[key])]
+    problems += [f"{key}: structure {atoms.info.get(key)}, library {info.get(key)}"
+                 for key in ("interface", "material") if str(atoms.info[key]) != str(info.get(key, atoms.info[key]))]
+    if problems:
+        raise ValueError(f"{path} is another stack: " + "; ".join(problems))
+    profile = vertical_profile_from_atoms(atoms)
+    return profile, {"source": "relaxed", "structure": str(path), "theta_deg": float(atoms.info["theta_actual"]),
+                     **profile.to_dict()}
+
+
+def vertical_profile_from_atoms(atoms: "Atoms") -> VerticalProfile:
+    """Mean z of each plane, from the `layer` and `sublayer` tags (no 2c map needed: 2c stores the
+    metal planes only). Layer 0 must be the lowest. Raises if a layer lacks one of its three
+    planes or the planes are not in order along z (e.g. a structure wrapped across the cell)."""
+    from wse2_4dstem.structures import LAYER, SUBLAYER, SUBLAYER_METAL, SUBLAYER_X_BOTTOM, SUBLAYER_X_TOP
+
+    tags, sublayers, z = np.asarray(atoms.arrays[LAYER]), np.asarray(atoms.arrays[SUBLAYER]), atoms.get_positions()[:, 2]
+    indices = np.unique(tags)
+    if not np.array_equal(indices, np.arange(len(indices))):
+        raise ValueError(f"layer tags {indices.tolist()} are not 0..L−1")
+
+    def plane(sublayer: int) -> np.ndarray:
+        heights = []
+        for layer in indices:
+            mask = (tags == layer) & (sublayers == sublayer)
+            if not mask.any():
+                raise ValueError(f"layer {layer} has no atoms in sublayer {sublayer}")
+            heights.append(float(z[mask].mean()))
+        return np.array(heights)
+
+    low, metal, high = plane(SUBLAYER_X_BOTTOM), plane(SUBLAYER_METAL), plane(SUBLAYER_X_TOP)
+    profile = VerticalProfile(np.diff(metal), metal - low, high - metal)
+    if min(profile.below_A.min(), profile.above_A.min()) <= 0 or (len(metal) > 1 and np.any(low[1:] <= high[:-1])):
+        raise ValueError("the atomic planes are not in order along z (is the structure wrapped or turned over?)")
+    return profile
+
+
+def apply_vertical_profile(layers: list["Atoms"], profile: VerticalProfile, vacuum_A: float) -> float:
+    """Move the planes of `stack_layers`' per-layer Atoms along z, in place, and return the cell
+    height. The lowest chalcogen plane stays at vacuum_A / 2; metal plane i + 1 sits gaps_A[i]
+    above metal plane i; each chalcogen plane follows from below_A / above_A. In-plane positions
+    do not change. Raises if the profile's layer count differs from `layers`."""
+    from wse2_4dstem.structures import LAYER, SUBLAYER, SUBLAYER_METAL, SUBLAYER_X_BOTTOM, SUBLAYER_X_TOP
+
+    n_layers = len(layers)
+    if (len(profile.gaps_A), len(profile.below_A), len(profile.above_A)) != (n_layers - 1, n_layers, n_layers):
+        raise ValueError(f"height profile for {len(profile.below_A)} layers, stack has {n_layers}")
+    below, above = np.asarray(profile.below_A, float), np.asarray(profile.above_A, float)
+    metal = vacuum_A / 2 + below[0] + np.concatenate([[0.0], np.cumsum(np.asarray(profile.gaps_A, float))])
+    for layer in layers:
+        index = int(layer.arrays[LAYER][0])
+        sublayers = np.asarray(layer.arrays[SUBLAYER])
+        positions = layer.get_positions()
+        positions[sublayers == SUBLAYER_X_BOTTOM, 2] = metal[index] - below[index]
+        positions[sublayers == SUBLAYER_METAL, 2] = metal[index]
+        positions[sublayers == SUBLAYER_X_TOP, 2] = metal[index] + above[index]
+        layer.set_positions(positions)
+    return float(metal[-1] + above[-1] + vacuum_A / 2)
+
+
+def _same_heights(first: dict[str, Any] | None, second: dict[str, Any] | None) -> bool:
+    """Whether two `meta["vertical"]` records (None → material heights) describe the same planes."""
+    if first is None or second is None:
+        return first is None and second is None
+    return all(len(first[key]) == len(second[key]) and np.allclose(first[key], second[key], rtol=0.0, atol=1e-9)
+               for key in ("gaps_A", "below_A", "above_A"))
+
+
 def aperture_tilts(semiangle_mrad: float, samples: int) -> np.ndarray:
     """(m, 2) beam tilts (mrad): [(0, 0)] for 1 sample, else the points of a square grid with
     `samples` points across the diameter that fall inside the aperture."""
@@ -409,7 +535,8 @@ def _read_source(cfg: BraggLibraryConfig) -> dict[str, Any]:
     if cfg.n_frozen_phonons is not None:
         potential.n_frozen_phonons = int(cfg.n_frozen_phonons)
     info = dict(summary["structure_info"])
-    return {"info": info, "frame": dict(summary["frame"]), "energy_eV": float(config["energy_eV"]),
+    return {"info": info, "structure": str(config.get("structure", "")),
+            "frame": dict(summary["frame"]), "energy_eV": float(config["energy_eV"]),
             "semiangle_mrad": float(config["probe"]["semiangle_mrad"]), "potential": potential,
             "a_A": bi.lattice_constant(info), "flipped": bool(summary["frame"].get("flipped_about_x"))}
 
@@ -422,7 +549,9 @@ def estimate_cost(cfg: BraggLibraryConfig) -> dict[str, Any]:
     from wse2_4dstem.sim.potential import atomic_plane_slices
 
     source = _read_source(cfg)
-    stack = shifted_stack(source["info"], source["a_A"], np.zeros(2), cfg.repeats, source["flipped"])
+    vertical, _ = vertical_profile(cfg.vertical, source)
+    stack = shifted_stack(source["info"], source["a_A"], np.zeros(2), cfg.repeats, source["flipped"],
+                          vertical)
     potential = source["potential"]
     cell = np.diag(np.asarray(stack.cell))
     if potential.slicing == "atomic_planes":
@@ -433,6 +562,8 @@ def estimate_cost(cfg: BraggLibraryConfig) -> dict[str, Any]:
     n_beams = sum(6 for _ in cfg.families)
     entries = cfg.shifts ** 2
     cost: dict[str, Any] = {}
+    if vertical is not None:
+        cost["metal_gaps_A"] = [round(float(v), 3) for v in vertical.gaps_A]
     if cfg.depth.profile != "none":
         weights, _ = depth_weights(cfg.depth, source["info"])
         depth_nodes(cfg.depth.d_max_A, cfg.depth.d_points)                  # validates
@@ -469,6 +600,9 @@ def build_library(cfg: BraggLibraryConfig, run: "Run") -> BraggLibrary:
             "semiangle_mrad": source["semiangle_mrad"], "potential": to_dict(source["potential"]),
             "repeats": list(cfg.repeats), "aperture_samples": int(cfg.aperture_samples),
             "tilts_mrad": tilts.tolist(), "families": list(cfg.families)}
+    vertical, vertical_record = vertical_profile(cfg.vertical, source)
+    if vertical is not None:                     # a material-height library keeps its meta as before
+        meta["vertical"] = vertical_record
     nodes = None
     shape: tuple[int, ...] = (len(hk), cfg.shifts, cfg.shifts)
     if cfg.depth.profile != "none":
@@ -487,6 +621,8 @@ def build_library(cfg: BraggLibraryConfig, run: "Run") -> BraggLibrary:
             raise ValueError(f"{path} was built with other shifts, beams or d nodes; start a new run")
         if previous.meta.get("depth", {}).get("profile", "none") != cfg.depth.profile:
             raise ValueError(f"{path} was built with another depth profile; start a new run")
+        if not _same_heights(previous.meta.get("vertical"), meta.get("vertical")):
+            raise ValueError(f"{path} was built with other plane heights; start a new run")
         intensity = previous.intensity
     basis = lattice_vectors(a)
     library = BraggLibrary(hk=hk, family=family, g_structure=g, shifts_fractional=grid,
@@ -498,13 +634,14 @@ def build_library(cfg: BraggLibraryConfig, run: "Run") -> BraggLibrary:
         for column in range(cfg.shifts):
             v = grid[row, column] @ basis
             if nodes is None:
-                stack = shifted_stack(info, a, v, cfg.repeats, flipped)
+                stack = shifted_stack(info, a, v, cfg.repeats, flipped, vertical)
                 intensity[:, row, column] = simulate_entry(stack, material, source["potential"],
                                                            source["energy_eV"], spots, tilts)
                 continue
             for p, d_x in enumerate(nodes):
                 for q, d_y in enumerate(nodes):
-                    stack = depth_shifted_stack(info, a, v, np.array([d_x, d_y]), weights, cfg.repeats, flipped)
+                    stack = depth_shifted_stack(info, a, v, np.array([d_x, d_y]), weights, cfg.repeats,
+                                                flipped, vertical)
                     intensity[:, row, column, p, q] = simulate_entry(stack, material, source["potential"],
                                                                      source["energy_eV"], spots, tilts)
         save_library(library, path)
@@ -568,11 +705,12 @@ def check_matches(library: BraggLibrary, scan: "bi.ScanData") -> None:
         problems.append("library is incomplete (resume its build)")
     if problems:
         raise ValueError("library does not match this scan: " + "; ".join(problems))
-    theta_2c = library.meta.get("depth", {}).get("groundtruth_theta_deg")
     theta_scan = scan.structure_info.get("theta_actual")
-    if theta_2c is not None and theta_scan is not None and abs(float(theta_2c) - float(theta_scan)) > 1e-3:
-        warnings.warn(f"the library's depth profile was measured at θ = {theta_2c:.3f}° (2c), the scan "
-                      f"is at {float(theta_scan):.3f}°", stacklevel=2)
+    for what, theta in (("depth profile was", library.meta.get("depth", {}).get("groundtruth_theta_deg")),
+                        ("plane heights were", library.meta.get("vertical", {}).get("theta_deg"))):
+        if theta is not None and theta_scan is not None and abs(float(theta) - float(theta_scan)) > 1e-3:
+            warnings.warn(f"the library's {what} measured at θ = {theta:.3f}°, the scan "
+                          f"is at {float(theta_scan):.3f}°", stacklevel=2)
 
 
 # --- the model for 4b -----------------------------------------------------------------------------
