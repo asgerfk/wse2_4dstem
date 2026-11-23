@@ -1,0 +1,13 @@
+# → wse2_4dstem.structures.untwisted.UntwistedStackConfig (scripts/02a_build_untwisted.py)
+# N+N stack at θ = 0 in the supercell of a twisted run, so its scan matches that run position by
+# position. Set with --set n_bottom=6 --set n_top=6 --set stacking=XM
+material: wse2
+n_bottom: 1
+n_top: 1
+stacking: MX               # 2H (natural crystal) | MX | XM (the parallel moiré's two domain stackings)
+cell_theta_deg: 2.0        # the twisted cell to copy
+r: 1
+a_A: null
+a_from_forcefield: swmod_ilp_wse2
+vacuum_A: 20.0
+max_atoms: 400000

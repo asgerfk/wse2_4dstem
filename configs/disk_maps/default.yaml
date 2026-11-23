@@ -1,0 +1,6 @@
+# → wse2_4dstem.analysis.disk_maps.DiskMapsConfig (scripts/04d_disk_maps.py)
+# Bragg-disk intensity maps of a 4a run, measured as in 4b; set with --set run=<4a run directory>
+run: ""
+families: ["10", "11"]
+region: overlap            # overlap | union; at θ = 0 the overlap is the whole disk
+background: none           # none | between_spots; none matches the 4b runs so far

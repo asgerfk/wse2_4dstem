@@ -14,6 +14,7 @@ The story, in order:
   5. model_ladder          For 6+6, the model has to include how the reconstruction fades with depth.
   6. thick_stack_maps      Where the remaining 6+6 error sits, against the local registry.
   7. plane_heights         The library's plane heights against the relaxed structure.
+  8. disk_contrast         The disk contrast of the moiré against the untwisted references (θ = 0).
 
 Conventions: parallel stacks on the substrate geometry, exit side (flake first), 80 kV. The depth
 profile in the 6+6 depth library is measured from the same relaxation (best case, not blind), and
@@ -49,7 +50,8 @@ STACK_COLOURS = {"1p1": "#1baf7a", "6p6": "#6250d6"}                     # categ
 INK, SECONDARY, MUTED, GRID, AXIS = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7"
 FIGURE_FORMATS = ("png", "pdf", "svg")
 DEFAULT_FIGURES = ["reconstruction_depth", "disk_signal", "membrane_effect", "bilayer_recovery",
-                   "model_ladder", "thick_stack_maps", "plane_heights"]
+                   "model_ladder", "thick_stack_maps", "plane_heights", "disk_contrast"]
+UNTWISTED_MARKERS = {"2H": "s", "MX": "^", "XM": "v"}
 REFERENCE_STEP = "1+1 library"         # the ladder's reference column
 WEIGHT_FLOOR = 1e-3                    # depth weights below this are the noise of the 2c projection
 REGISTRY_BIN_A = 0.2                   # bin width of the error-against-registry curve
@@ -71,6 +73,8 @@ class FindingsConfig:
         "first harmonic": "", "rigid library": "_lib", "depth library": "_libdepth",
         "depth + relaxed heights": "_libheights"})          # label → suffix of the 4b run name
     low_registry_A: float = 0.8        # "near metal-over-metal": registry distance |R⁻¹U| below this
+    untwisted_stackings: list[str] = field(default_factory=lambda: ["2H", "MX", "XM"])   # θ = 0 references
+    map_stacking: str = "MX"           # the reference shown in the map figure
 
 
 def validate_config(cfg: FindingsConfig) -> None:
@@ -85,6 +89,11 @@ def validate_config(cfg: FindingsConfig) -> None:
         raise ValueError(f"map_alpha {cfg.map_alpha!r} is not among alphas {cfg.alphas}")
     if not cfg.low_registry_A > 0:
         raise ValueError(f"low_registry_A must be > 0, got {cfg.low_registry_A}")
+    unknown = [name for name in cfg.untwisted_stackings if name not in UNTWISTED_MARKERS]
+    if unknown:
+        raise ValueError(f"unknown untwisted stackings {unknown} (use {list(UNTWISTED_MARKERS)})")
+    if cfg.map_stacking not in cfg.untwisted_stackings:
+        raise ValueError(f"map_stacking {cfg.map_stacking!r} is not among {cfg.untwisted_stackings}")
 
 
 # --- data ---------------------------------------------------------------------------------------
@@ -252,8 +261,49 @@ def ladder_rows(cfg: FindingsConfig) -> list[dict[str, Any]]:
     return rows
 
 
+def untwisted_stem(stacking: str, stack: str, theta: str, alpha: str | None = None, membrane: bool = True) -> str:
+    """Run name of an untwisted reference: the relaxation without `alpha`, else the scan and its maps."""
+    base = f"untw_{stacking}_{stack}_cell{theta}_sub0p2"
+    return base if alpha is None else f"{base}_{alpha}{'' if membrane else '_nomem'}"
+
+
+def load_untwisted_maps(root: Path, stacking: str, stack: str, theta: str, alpha: str, membrane: bool):
+    """The 4d `DiskMaps` of an untwisted reference scan, or None if it has not been run."""
+    from wse2_4dstem.analysis.disk_maps import load_disk_maps
+
+    path = find_run(root, "disk_maps", untwisted_stem(stacking, stack, theta, alpha, membrane), required=False)
+    return None if path is None else load_disk_maps(path)
+
+
+def contrast_rows(cfg: FindingsConfig) -> list[dict[str, Any]]:
+    """One row per stack, membrane, family and case ("twisted" from the 4b fit, or an untwisted
+    stacking from its 4d maps), at `map_alpha`: {stack, membrane, case, family, contrast (per disk)}.
+    Both are the same measurement (`bragg_interferometry.measure_disks`). Missing references are
+    left out."""
+    from wse2_4dstem.analysis.disk_maps import contrast_statistics
+
+    root = results_root(cfg)
+    rows: list[dict[str, Any]] = []
+
+    def add(stack: str, membrane: bool, case: str, intensity: np.ndarray, family: Any) -> None:
+        for name, numbers in contrast_statistics(intensity, [str(value) for value in family]).items():
+            rows.append({"stack": stack, "membrane": membrane, "case": case, "family": name,
+                         "contrast": np.asarray(numbers["per_disk"])})
+
+    for stack in ("1p1", "6p6"):
+        for membrane in (False, True):
+            fit = load_case(root, stack, cfg.theta, cfg.map_alpha, membrane, "")
+            add(stack, membrane, "twisted", fit["intensity"], fit["family"])
+            for stacking in cfg.untwisted_stackings:
+                maps = load_untwisted_maps(root, stacking, stack, cfg.theta, cfg.map_alpha, membrane)
+                if maps is not None:
+                    add(stack, membrane, stacking, maps.intensity, maps.family)
+    return rows
+
+
 def membrane_correlations(with_membrane: dict[str, Any], without: dict[str, Any]) -> dict[str, np.ndarray]:
-    """Per family, the correlation of each disk's background-subtracted intensity map between the
+    """Per family, the correlation of each disk's 4b intensity map (as stored: no background
+    subtracted in the runs so far, so diffuse membrane scattering counts) between the
     scans with and without the membrane, position by position."""
     if not np.allclose(with_membrane["g_top"], without["g_top"]) or \
             with_membrane["intensity"].shape != without["intensity"].shape:
@@ -371,33 +421,51 @@ def reconstruction_depth(cfg: FindingsConfig, run: "Run") -> list[Path]:
 
 
 def disk_signal(cfg: FindingsConfig, run: "Run") -> list[Path]:
-    """2 × 2 maps of one {1,0} disk's intensity / mean on a shared sequential scale: columns 1+1,
-    6+6; rows without, with membrane, at `map_alpha`. Data: `intensity` of the 4b fit files."""
+    """Maps of one {1,0} disk's intensity / mean on a shared sequential scale: rows without, with
+    membrane, at `map_alpha`; columns 1+1 and 6+6, each followed by its untwisted reference
+    (`map_stacking`) when that stack has maps with and without membrane. Data: `intensity` of the
+    4b fit files and of the 4d maps."""
     root = results_root(cfg)
-    fig, axes = _new_figure(4.7, 2, 2, sharex=True, sharey=True)
+    columns: list[tuple[str, bool]] = []
+    references: dict[tuple[str, bool], Any] = {}
+    for stack in ("1p1", "6p6"):
+        columns.append((stack, False))
+        found = {membrane: load_untwisted_maps(root, cfg.map_stacking, stack, cfg.theta, cfg.map_alpha, membrane)
+                 for membrane in (False, True)}
+        if all(maps is not None for maps in found.values()):
+            columns.append((stack, True))
+            references.update({(stack, membrane): maps for membrane, maps in found.items()})
+    fig, axes = _new_figure(4.7 if len(columns) == 2 else 3.5, 2, len(columns), sharex=True, sharey=True)
     panels = []
     for row, membrane in enumerate((False, True)):
-        for column, stack in enumerate(("1p1", "6p6")):
-            fit = load_case(root, stack, cfg.theta, cfg.map_alpha, membrane, "")
-            index = int(np.flatnonzero(np.asarray(fit["family"]).astype(str) == "10")[0])
-            panels.append((row, column, stack, fit, fit["intensity"][index] / fit["intensity"][index].mean(), index))
-    vmax = max(float(field_xy.max()) for *_, field_xy, _ in panels)
+        for column, (stack, untwisted) in enumerate(columns):
+            label = stack.replace("p", "+")
+            if untwisted:
+                maps = references[(stack, membrane)]
+                index = int(np.flatnonzero(np.asarray(maps.family) == "10")[0])
+                values, x, y = maps.intensity[index], maps.x, maps.y
+                heading = f"{label}, no twist ({cfg.map_stacking})\ncontrast {values.std() / values.mean():.3f}"
+            else:
+                fit = load_case(root, stack, cfg.theta, cfg.map_alpha, membrane, "")
+                index = int(np.flatnonzero(np.asarray(fit["family"]).astype(str) == "10")[0])
+                values, x, y = fit["intensity"][index], fit["x"], fit["y"]
+                heading = f"{label}, θ = {_theta_label(cfg.theta)}"
+                if membrane:
+                    free = load_case(root, stack, cfg.theta, cfg.map_alpha, False, "")["intensity"][index]
+                    heading += f"\nr = {np.corrcoef(values.ravel(), free.ravel())[0, 1]:.2f}"
+            panels.append((row, column, x, y, values / values.mean(), heading))
+    vmax = max(float(panel[4].max()) for panel in panels)
     image = None
-    for row, column, stack, fit, field_xy, index in panels:
-        axis = axes[row, column]
-        image = _show_map(axis, field_xy, fit["x"], fit["y"], 0.0, vmax)
-        heading = f"{stack.replace('p', '+')}, {'on' if row else 'without'} membrane"
-        if row:
-            reference = load_case(root, stack, cfg.theta, cfg.map_alpha, False, "")["intensity"][index]
-            heading += f" (r = {np.corrcoef(fit['intensity'][index].ravel(), reference.ravel())[0, 1]:.2f})"
-        axis.set_title(heading, fontsize=8.5)
+    for row, column, x, y, field_xy, heading in panels:
+        image = _show_map(axes[row, column], field_xy, x, y, 0.0, vmax)
+        axes[row, column].set_title(heading, fontsize=8 if len(columns) == 2 else 7)
     for axis in axes[1]:
         axis.set_xlabel("x (nm)")
-    for axis in axes[:, 0]:
-        axis.set_ylabel("y (nm)")
+    for row, name in enumerate(("no membrane", "on membrane")):
+        axes[row, 0].set_ylabel(f"{name}\ny (nm)")
     fig.colorbar(image, ax=axes, shrink=0.75, label="disk intensity / mean")
     _titles(fig, "The moiré is visible in the Bragg disks of both 1+1 and 6+6",
-            f"one {{1,0}} disk, background subtracted; θ = {_theta_label(cfg.theta)}, α = {_alpha_label(cfg.map_alpha)}, "
+            f"one {{1,0}} disk, no background subtracted; θ = {_theta_label(cfg.theta)}, α = {_alpha_label(cfg.map_alpha)}, "
             "80 kV, 20 nm SiNₓ at the exit side; r: correlation with the membrane-free map")
     return save_figure(fig, run, "disk_signal", cfg.formats)
 
@@ -589,12 +657,14 @@ def thick_stack_maps(cfg: FindingsConfig, run: "Run") -> list[Path]:
 
 def plane_heights(cfg: FindingsConfig, run: "Run") -> list[Path]:
     """W–W and Se–Se distance across each gap, and W–Se per layer, for the relaxed 6+6 at `theta`
-    against the material values (`vertical_profile_from_atoms`), with the twisted interface marked."""
+    against the material values (`vertical_profile_from_atoms`), with the twisted interface marked.
+    Relaxed untwisted references that exist add their interface gap to the two gap panels."""
     from wse2_4dstem.analysis.bragg_library import vertical_profile_from_atoms
     from wse2_4dstem.materials import load_material
     from wse2_4dstem.structures.io import read_structure
 
-    path = find_run(results_root(cfg), "relax", f"par_6p6_{cfg.theta}_sub0p2") / "relaxed.extxyz"
+    root = results_root(cfg)
+    path = find_run(root, "relax", f"par_6p6_{cfg.theta}_sub0p2") / "relaxed.extxyz"
     atoms = read_structure(path)
     profile = vertical_profile_from_atoms(atoms)
     material = load_material(str(atoms.info["material"]))
@@ -607,14 +677,29 @@ def plane_heights(cfg: FindingsConfig, run: "Run") -> list[Path]:
          material.d_interlayer_A - 2 * material.chalcogen_height_A),
         ("W–Se within a layer (Å)", layer_position, 0.5 * (profile.below_A + profile.above_A), material.chalcogen_height_A),
     ]
+    untwisted: dict[str, tuple[float, float]] = {}                      # stacking → (W–W, Se–Se) at the interface
+    for stacking in cfg.untwisted_stackings:
+        found = find_run(root, "relax", untwisted_stem(stacking, "6p6", cfg.theta), required=False)
+        if found is not None:
+            other = vertical_profile_from_atoms(read_structure(found / "relaxed.extxyz"))
+            gap = n_bottom - 1
+            untwisted[stacking] = (float(other.gaps_A[gap]),
+                                   float(other.gaps_A[gap] - other.above_A[gap] - other.below_A[gap + 1]))
+    extras = [[values[0] for values in untwisted.values()], [values[1] for values in untwisted.values()], []]
     fig, axes = _new_figure(2.9, 1, 3, sharex=True)
-    span = 1.3 * max(max(float(np.max(relaxed)), reference) - min(float(np.min(relaxed)), reference)
-                     for _, _, relaxed, reference in panels)            # the same Å per inch in every panel
+    limits = [(min(float(np.min(relaxed)), reference, *extra), max(float(np.max(relaxed)), reference, *extra))
+              for (_, _, relaxed, reference), extra in zip(panels, extras)]
+    span = 1.3 * max(high - low for low, high in limits)                # the same Å per inch in every panel
+    offsets = np.linspace(-0.5, 0.5, len(untwisted)) if len(untwisted) > 1 else np.zeros(len(untwisted))
     for index, (axis, (title, position, relaxed, reference)) in enumerate(zip(axes, panels)):
         axis.axvline(0.0, color=AXIS, linewidth=0.8, zorder=1)
         axis.axhline(reference, color=MUTED, linewidth=1.4, zorder=2, label="material value")
         axis.plot(position, relaxed, "o", color=PARALLEL_COLOUR, markersize=4.5, markeredgecolor="white",
-                  markeredgewidth=0.6, zorder=3, label="relaxed")
+                  markeredgewidth=0.6, zorder=3, label=f"relaxed, θ = {_theta_label(cfg.theta)}")
+        if index < 2:
+            for offset, (stacking, values) in zip(offsets, untwisted.items()):
+                axis.plot(offset, values[index], UNTWISTED_MARKERS[stacking], color=SECONDARY, markersize=4.5,
+                          markerfacecolor="white", markeredgewidth=0.9, zorder=4, label=f"no twist, {stacking}")
         if index < 2:                                                  # gaps: the interface stands out
             at_interface = np.abs(position) < 1e-9
             note = (f"blocks {np.mean(relaxed[~at_interface]) - reference:+.2f}, "
@@ -623,21 +708,66 @@ def plane_heights(cfg: FindingsConfig, run: "Run") -> list[Path]:
             note = f"all layers {np.mean(relaxed) - reference:+.3f} Å"
         axis.set_title(f"{title}\n{note.replace('-', '−')}", fontsize=8)
         axis.set_xlabel("position from the\ntwisted interface (layers)")
-        centre = 0.5 * (max(float(np.max(relaxed)), reference) + min(float(np.min(relaxed)), reference))
+        centre = 0.5 * sum(limits[index])
         axis.set_ylim(centre - span / 2, centre + span / 2)
         axis.yaxis.set_major_formatter("{x:.2f}")
         axis.tick_params(axis="y", labelsize=7)
-    axes[2].legend(loc="lower center", fontsize=7)
+    axes[2].legend(*axes[0].get_legend_handles_labels(), loc="lower center", fontsize=6.5 if untwisted else 7)
     _titles(fig, "The library's plane heights differ from the relaxed structure",
             f"parallel 6+6, θ = {_theta_label(cfg.theta)}, on the substrate; mean height of each atomic plane, same Å scale in "
             "all panels; vertical line: twisted interface")
     return save_figure(fig, run, "plane_heights", cfg.formats)
 
 
+def disk_contrast(cfg: FindingsConfig, run: "Run") -> list[Path]:
+    """Dot plot of each disk's contrast (std/mean, log scale) at `map_alpha` for the twisted and
+    untwisted scans of 1+1 and 6+6, with and without membrane: how far the moiré signal stands
+    above the flat reference. References that do not exist yet are left out."""
+    from matplotlib.ticker import FuncFormatter, NullFormatter
+
+    rows = contrast_rows(cfg)
+    cases = ["twisted", *[name for name in cfg.untwisted_stackings if any(row["case"] == name for row in rows)]]
+    groups = [("1p1", False), ("1p1", True), ("6p6", False), ("6p6", True)]
+    offsets = np.linspace(-0.27, 0.27, len(cases)) if len(cases) > 1 else np.zeros(1)
+    fig, axes = _new_figure(3.3, 1, 2, sharey=True)
+    for axis, family in zip(axes, ("10", "11")):
+        for position, (stack, membrane) in enumerate(groups):
+            for offset, case in zip(offsets, cases):
+                chosen = [row for row in rows if (row["stack"], row["membrane"], row["case"], row["family"])
+                          == (stack, membrane, case, family)]
+                if not chosen:
+                    continue
+                values = np.sort(chosen[0]["contrast"])
+                values = values[values > 0]
+                x = position + offset + np.linspace(-0.05, 0.05, len(values))
+                twisted = case == "twisted"
+                axis.scatter(x, values, s=20, marker="o" if twisted else UNTWISTED_MARKERS[case],
+                             color=PARALLEL_COLOUR if twisted else SECONDARY, edgecolors="white", linewidths=0.5,
+                             zorder=3, label=None if position else (f"θ = {_theta_label(cfg.theta)}" if twisted else f"no twist, {case}"))
+        axis.set_yscale("log")
+        axis.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
+        axis.yaxis.set_minor_formatter(NullFormatter())
+        axis.set_xticks(range(len(groups)), [f"{stack.replace('p', '+')}\n{'on SiNₓ' if membrane else 'no SiNₓ'}"
+                                             for stack, membrane in groups], fontsize=7)
+        axis.set_xlim(-0.5, len(groups) - 0.5)
+        axis.grid(axis="x", visible=False)
+        axis.set_title(f"{{{family[0]},{family[1]}}} disks", fontsize=8.5)
+    lowest = min(float(row["contrast"][row["contrast"] > 0].min()) for row in rows)
+    axes[0].set_ylim(min(5e-4, 0.7 * lowest), 1.5)                     # the same decades with or without references
+    axes[0].set_ylabel("disk contrast (std / mean)")
+    axes[0].legend(loc="lower left", fontsize=7)
+    note = "" if len(cases) > 1 else "; the untwisted references have not been run yet"
+    _titles(fig, "Disk contrast of the moiré against the untwisted references",
+            f"each marker is one disk; α = {_alpha_label(cfg.map_alpha)}, 80 kV, 20 nm SiNₓ at the exit side, "
+            f"no background subtracted{note}")
+    return save_figure(fig, run, "disk_contrast", cfg.formats)
+
+
 FIGURES: dict[str, Callable[[FindingsConfig, "Run"], list[Path]]] = {
     "reconstruction_depth": reconstruction_depth, "disk_signal": disk_signal,
     "membrane_effect": membrane_effect, "bilayer_recovery": bilayer_recovery,
     "model_ladder": model_ladder, "thick_stack_maps": thick_stack_maps, "plane_heights": plane_heights,
+    "disk_contrast": disk_contrast,
 }
 
 

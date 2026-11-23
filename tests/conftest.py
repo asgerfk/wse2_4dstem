@@ -40,7 +40,8 @@ def _scan_run(root: Path, atoms, flipped: bool) -> dict:
     save_json(run_dir / "summary.json", {
         "structure": "",
         "structure_info": {key: atoms.info[key] for key in
-                           ("material", "n_bottom", "n_top", "interface", "theta_actual", "moire_period_A")},
+                           ("material", "n_bottom", "n_top", "interface", "theta_actual", "a_used",
+                            "moire_period_A")},
         "frame": {key: cell.info[key] for key in ("frame_rotation_deg", "orthogonalisation_shear", "flipped_about_x")}})
     groundtruth = root / "groundtruth.npz"
     save_maps(compute_all(atoms, GroundTruthConfig(grid_spacing_A=1.0)), groundtruth)

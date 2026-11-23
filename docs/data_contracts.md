@@ -108,3 +108,20 @@ docstring: the top layer at depth j is shifted by V + τ w_t[j] d, the bottom on
 −(1 − τ) w_b[j] d). Version-1 files (no depth axes) are still read. The optional `meta.vertical`
 needs no version bump: arrays and readers are unchanged, and a library without it used the
 material heights.
+
+## 6. Bragg-disk maps (`disk_maps.npz`) — `disk_maps_schema_version = 1`
+
+Written by `wse2_4dstem.analysis.disk_maps.save_disk_maps` (task 4d), read by `load_disk_maps`.
+The disk intensities of one 4a run, measured as in 4b but without fitting a displacement, for
+twisted runs and the untwisted references (θ = 0, where the two disks of a beam coincide).
+
+| Key | Meaning |
+|---|---|
+| `x`, `y` | Scan positions (Å, 4a frame) |
+| `family` | Beam family per disk, `"10"` / `"11"`, in 4b's disk order |
+| `g_bottom` | (n, 2) disk centres (1/Å, no 2π, 4a frame) |
+| `intensity` | (n, nx, ny) integrated disk intensity, with the background removed if the config asks for it |
+| `meta` | JSON string: schema version, source 4a run, config, `a_A`, `theta_deg`, `semiangle_mrad`, structure info, disk/background ratio per disk |
+
+`summary.json` adds `contrast`: per family, each disk's std/mean over the scan and their mean,
+minimum and maximum. Untwisted 4a summaries record `a_used` and `stacking` in `structure_info`.

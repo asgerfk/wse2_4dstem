@@ -9,6 +9,7 @@ figures:                   # in story order; remove a name to skip it
   - model_ladder
   - thick_stack_maps
   - plane_heights
+  - disk_contrast
 formats: [png, pdf]
 theta: 2deg                # twist of the scan figures, as in the run names
 alphas: [a1, a1p5, a2]     # 1, 1.5, 2 mrad
@@ -23,3 +24,5 @@ model_steps:               # label → suffix of the 4b run name; a step without
   "depth library": _libdepth
   "depth + relaxed heights": _libheights
 low_registry_A: 0.8        # "near metal-over-metal": registry distance below this
+untwisted_stackings: [2H, MX, XM]   # θ = 0 references; any without runs are left out
+map_stacking: MX           # the reference shown in the map figure

@@ -144,6 +144,8 @@ def lattice_constant(structure_info: dict[str, Any]) -> float:
     if "a_used" in structure_info:
         return float(structure_info["a_used"])
     theta = math.radians(float(structure_info["theta_actual"]))
+    if theta == 0:
+        raise ValueError("an untwisted run must record a_used: θ = 0 has no moiré period to derive a from")
     return 2.0 * float(structure_info["moire_period_A"]) * math.sin(theta / 2.0)
 
 
@@ -277,6 +279,28 @@ def integrate_disks(patterns: np.ndarray, masks: np.ndarray) -> np.ndarray:
     flat = patterns.reshape(nx * ny, -1)
     weights = masks.reshape(len(masks), -1).astype(flat.dtype)
     return (flat @ weights.T).T.reshape(len(masks), nx, ny).astype(np.float64)
+
+
+def measure_disks(scan: ScanData, disks: DiskSet, region: str, background: str
+                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """(intensity, removed background, masks, disk/background ratio per disk) of a scan: each
+    disk integrated over `region`, with the equal region between the spots subtracted for
+    background "between_spots". Shared by 4b and `analysis.disk_maps`."""
+    radius = scan.semiangle_mrad * 1e-3 / scan.wavelength_A
+    masks = disk_masks(disks, scan.kx, scan.ky, radius, region)
+    between = background_masks(disks, scan.kx, scan.ky, radius, region)
+    signal = integrate_disks(scan.patterns, masks)
+    diffuse = integrate_disks(scan.patterns, between) * (masks.sum(axis=(1, 2)) / between.sum(axis=(1, 2)))[:, None, None]
+    removed = diffuse if background == "between_spots" else np.zeros_like(signal)
+    intensity = signal - removed
+    if (intensity.mean(axis=(1, 2)) <= 0).any():
+        raise ValueError("a disk has no intensity above the background — check the disk positions")
+    disk_over_background = signal.mean(axis=(1, 2)) / diffuse.mean(axis=(1, 2))
+    if (disk_over_background < 2).any():
+        warnings.warn(f"some predicted disks are barely brighter than the regions between the "
+                      f"spots (ratios {np.round(disk_over_background, 2).tolist()}): check the "
+                      f"disk geometry", stacklevel=2)
+    return intensity, removed, masks, disk_over_background
 
 
 # --- step 4: fit ---------------------------------------------------------------------------------
@@ -624,21 +648,7 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
     a = lattice_constant(scan.structure_info)
     theta = float(scan.structure_info["theta_actual"])
     disks = bragg_disks(a, theta, scan.frame, cfg.families)
-    radius = scan.semiangle_mrad * 1e-3 / scan.wavelength_A
-
-    masks = disk_masks(disks, scan.kx, scan.ky, radius, cfg.region)
-    between = background_masks(disks, scan.kx, scan.ky, radius, cfg.region)
-    signal = integrate_disks(scan.patterns, masks)
-    diffuse = integrate_disks(scan.patterns, between) * (masks.sum(axis=(1, 2)) / between.sum(axis=(1, 2)))[:, None, None]
-    background = diffuse if cfg.background == "between_spots" else np.zeros_like(signal)
-    intensity = signal - background
-    if (intensity.mean(axis=(1, 2)) <= 0).any():
-        raise ValueError("a disk has no intensity above the background — check the disk positions")
-    disk_over_background = signal.mean(axis=(1, 2)) / diffuse.mean(axis=(1, 2))
-    if (disk_over_background < 2).any():
-        warnings.warn(f"some predicted disks are barely brighter than the regions between the "
-                      f"spots (ratios {np.round(disk_over_background, 2).tolist()}): check the "
-                      f"disk geometry", stacklevel=2)
+    intensity, background, masks, disk_over_background = measure_disks(scan, disks, cfg.region, cfg.background)
 
     points = grid_points(scan.x, scan.y)
     xy_structure = to_structure(points, scan.frame)

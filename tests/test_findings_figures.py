@@ -10,6 +10,7 @@ import pytest
 
 from wse2_4dstem.analysis import bragg_interferometry as bi
 from wse2_4dstem.analysis import bragg_library as bl
+from wse2_4dstem.analysis import disk_maps as dm
 from wse2_4dstem.config import from_dict, load_yaml
 from wse2_4dstem.plotting import findings as ff
 from wse2_4dstem.structures.layers import lattice_vectors
@@ -47,7 +48,9 @@ def test_config_file_matches_the_defaults():
 
 @pytest.mark.parametrize("change, message", [({"figures": ["nope"]}, "unknown figures"),
                                              ({"formats": ["gif"]}, "formats"), ({"formats": []}, "formats"),
-                                             ({"map_alpha": "a3"}, "map_alpha"), ({"low_registry_A": 0.0}, "low_registry")])
+                                             ({"map_alpha": "a3"}, "map_alpha"), ({"low_registry_A": 0.0}, "low_registry"),
+                                             ({"untwisted_stackings": ["AA"]}, "untwisted"),
+                                             ({"map_stacking": "XM", "untwisted_stackings": ["MX"]}, "map_stacking")])
 def test_invalid_config_raises(change, message):
     with pytest.raises(ValueError, match=message):
         ff.validate_config(ff.FindingsConfig(**change))
@@ -199,6 +202,15 @@ def results_tree(tmp_path_factory):
     write_structure(atoms, root / "relax" / f"par_6p6_2deg_sub0p2_{STAMP}" / "relaxed.extxyz")
     save_maps(compute_all(atoms, GroundTruthConfig(grid_spacing_A=1.5)),
               root / "groundtruth" / f"depth_case_{STAMP}" / "groundtruth.npz")
+
+    # untwisted references: MX only, at the default map α, so 2H and XM stay "not run"
+    write_structure(atoms, root / "relax" / f"{ff.untwisted_stem('MX', '6p6', '2deg')}_{STAMP}" / "relaxed.extxyz")
+    for stack in ("1p1", "6p6"):
+        for membrane in (False, True):
+            flat = 1.0 + rng.normal(0.0, 0.02 if membrane else 0.001, clean.shape)
+            maps = dm.DiskMaps(x=x, y=y, family=list(disks.family), g_bottom=disks.g_bottom, intensity=flat, meta={})
+            dm.save_disk_maps(maps, root / "disk_maps" / f"{ff.untwisted_stem('MX', stack, '2deg', 'a2', membrane)}_{STAMP}"
+                              / "disk_maps.npz")
     return root
 
 
@@ -214,6 +226,23 @@ def test_model_ladder_leaves_out_missing_steps(results_tree):
     assert all(row["gauge_fitted"] and row["residual_at_truth"] is None for row in by_step["first harmonic"])
     assert all(row["residual_at_truth"] == pytest.approx(0.1) for row in by_step["depth library"])
     assert all(row["residual_at_truth"] > 0 and not row["gauge_fitted"] for row in by_step["rigid library"])
+
+
+def test_untwisted_run_names():
+    assert ff.untwisted_stem("MX", "6p6", "2deg") == "untw_MX_6p6_cell2deg_sub0p2"
+    assert ff.untwisted_stem("2H", "1p1", "2deg", "a1p5", True) == "untw_2H_1p1_cell2deg_sub0p2_a1p5"
+    assert ff.untwisted_stem("XM", "6p6", "2deg", "a2", False) == "untw_XM_6p6_cell2deg_sub0p2_a2_nomem"
+
+
+def test_contrast_rows_leave_out_references_that_were_not_run(results_tree):
+    """Twisted and MX exist in the tree, 2H and XM do not; the MX maps have their known noise."""
+    rows = ff.contrast_rows(ff.FindingsConfig(results=str(results_tree)))
+    assert {row["case"] for row in rows} == {"twisted", "MX"}
+    assert len(rows) == 2 * 2 * 2 * 2                                  # stack, membrane, family, case
+    free = [row for row in rows if row["case"] == "MX" and not row["membrane"]]
+    assert all(np.allclose(row["contrast"], 0.001, atol=3e-4) for row in free)
+    alone = ff.contrast_rows(ff.FindingsConfig(results=str(results_tree), untwisted_stackings=["2H"], map_stacking="2H"))
+    assert {row["case"] for row in alone} == {"twisted"}
 
 
 @pytest.mark.slow

@@ -40,11 +40,12 @@ def main(argv: list[str] | None = None) -> None:
     images = fourdstem.virtual_images(patterns, cfg.detector.virtual)
     com_x, com_y = fourdstem.center_of_mass(patterns, cfg.energy_eV)
     np.savez_compressed(run.path("images.npz"), com_x=com_x, com_y=com_y, **images)
+    # a_used: at θ = 0 the lattice constant cannot be recovered from moire_period_A
     run.write_json("summary.json", {
         "structure": cfg.structure,
-        "structure_info": {key: source.info.get(key) for key in
-                           ("material", "n_bottom", "n_top", "interface", "theta_actual",
-                            "moire_period_A", "relaxed", "forcefield")},
+        "structure_info": {key: source.info[key] for key in
+                           ("material", "n_bottom", "n_top", "interface", "theta_actual", "a_used",
+                            "moire_period_A", "relaxed", "forcefield", "stacking") if key in source.info},
         "frame": {key: atoms.info[key] for key in
                   ("frame_rotation_deg", "orthogonalisation_shear", "flipped_about_x")},
         "cost": cost,
