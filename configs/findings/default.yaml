@@ -1,0 +1,25 @@
+# → wse2_4dstem.plotting.findings.FindingsConfig (scripts/plot_findings.py)
+# Figures of the 4D-STEM findings, drawn from stored run outputs.
+results: ../wse2_data      # bragg/, groundtruth/, relax/, bragg_library/; relative → repo root
+figures:                   # in story order; remove a name to skip it
+  - reconstruction_depth
+  - disk_signal
+  - membrane_effect
+  - bilayer_recovery
+  - model_ladder
+  - thick_stack_maps
+  - plane_heights
+formats: [png, pdf]
+theta: 2deg                # twist of the scan figures, as in the run names
+alphas: [a1, a1p5, a2]     # 1, 1.5, 2 mrad
+map_alpha: a2              # α shown in the map figures
+depth_runs:                # label → 2c run name
+  "1° (free-standing)": par_6p6_1deg
+  "2° (substrate)": par_6p6_2deg_sub0p2
+  "3° (substrate)": par_6p6_3deg_sub0p2
+model_steps:               # label → suffix of the 4b run name; a step without fits is left out
+  "first harmonic": ""
+  "rigid library": _lib
+  "depth library": _libdepth
+  "depth + relaxed heights": _libheights
+low_registry_A: 0.8        # "near metal-over-metal": registry distance below this
