@@ -1,0 +1,17 @@
+# Experiment design at 200 kV (submission/design_200kV_series.sh): which α, dose and specimen
+# tilt to ask for. Same relaxed cells, membrane and detector as the 80 kV series; only the
+# voltage, the scan step and the specimen tilt change. Per run the series sets
+#   --set probe.semiangle_mrad=<α> --set 'detector.virtual.bf=[0.0,<α>]' [--set tilt.angle_mrad=<t>]
+# Disks of different orders stay apart for α < λ|g₁₀|/2 = 4.4 mrad at 200 kV.
+extends:
+  - fourdstem_moire/small_alpha_membrane.yaml
+  - production/wse2_200kV.yaml
+probe:
+  semiangle_mrad: 2.0
+scan:
+  step_A: 3.0                    # ≈ half the probe FWHM at 2 mrad (0.51 λ/α ≈ 6.4 Å); proposed for the experiment
+detector:
+  max_angle_mrad: 40             # reaches {2,1} at 23.3 mrad
+tilt:
+  angle_mrad: 0.0                # specimen tilt about x, applied by shearing the atoms
+  pivot: interface               # height that stays put: the twisted interface, so the 2c maps stay aligned

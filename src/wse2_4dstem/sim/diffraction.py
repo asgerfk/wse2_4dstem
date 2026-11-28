@@ -38,19 +38,33 @@ if TYPE_CHECKING:
 TiltMode = str   # "shear_atoms" | "beam"
 
 
-def shear_atoms(atoms: Atoms, tilt_deg: float, axis: str = "x") -> Atoms:
+def shear_atoms(atoms: Atoms, tilt_deg: float, axis: str = "x", z_pivot_A: float | None = None) -> Atoms:
     """Displace every atom by (z − z₀)·tan θ along the axis perpendicular to the tilt axis.
 
     For a tilt about x the displacement is along y, so a reflection g picks up the phase
     2π·g_y·Δz·tan θ between planes — exactly the relrod sampling of a tilted specimen.
     The in-plane lattice of each plane is unchanged, so the cell stays periodic and the
-    Bragg spots stay exactly on their reciprocal-lattice positions.
+    Bragg spots stay exactly on their reciprocal-lattice positions. z₀ = `z_pivot_A`, or the
+    mean height of the atoms if None.
     """
     if axis != "x":
         raise NotImplementedError("only tilt about x is implemented (s_z = g_y·tan θ)")
+    return shear_atoms_along(atoms, tilt_deg, (0.0, 1.0), z_pivot_A)
+
+
+def shear_atoms_along(atoms: Atoms, tilt_deg: float, direction_xy, z_pivot_A: float | None = None) -> Atoms:
+    """`shear_atoms` with the displacement along any in-plane unit direction (normalised here),
+    i.e. a tilt about the in-plane axis perpendicular to it; wrapped into the cell, which stays
+    periodic because each plane only translates."""
+    direction = np.asarray(direction_xy, float)
+    norm = float(np.linalg.norm(direction))
+    if direction.shape != (2,) or norm == 0:
+        raise ValueError(f"direction_xy must be a non-zero 2-vector, got {direction_xy!r}")
     sheared = atoms.copy()
     positions = sheared.get_positions()
-    positions[:, 1] += (positions[:, 2] - positions[:, 2].mean()) * np.tan(np.radians(float(tilt_deg)))
+    z0 = positions[:, 2].mean() if z_pivot_A is None else float(z_pivot_A)
+    offset = (positions[:, 2] - z0) * np.tan(np.radians(float(tilt_deg)))
+    positions[:, :2] += offset[:, None] * (direction / norm)
     sheared.set_positions(positions)
     sheared.wrap()
     return sheared

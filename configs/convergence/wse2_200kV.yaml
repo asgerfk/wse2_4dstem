@@ -1,0 +1,2 @@
+extends: convergence/wse2_80kV.yaml
+energy_eV: 200000

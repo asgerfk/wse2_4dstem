@@ -13,3 +13,6 @@ n_iterations: 30
 tolerance_A: 1.0e-3
 seed_offsets: 4            # model cos2 only
 smoothness: 0.3            # penalty towards the neighbour mean (units of the misfit curvature)
+noise:                     # shot noise on the disk integrals (experiment design)
+  dose_e: null             # electrons per probe position; null → noise-free
+  seed: 0

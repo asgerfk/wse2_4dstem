@@ -55,6 +55,19 @@ class MembraneConfig:
 
 
 @dataclass
+class SpecimenTiltConfig:
+    """Specimen tilt about x, applied by shearing the assembled cell (flake and membrane), as in
+    the tilt series (`sim.diffraction.shear_atoms`; CLAUDE.md: not abTEM's tilted propagator)."""
+    angle_mrad: float = 0.0            # 0 → no tilt, atoms untouched
+    axis: str = "x"                    # only x: s_z = g_y·tan θ
+    pivot: str = "interface"           # height that does not move: "interface" (midway between the
+                                       # metal planes at the twisted interface, so the scan stays
+                                       # aligned with the 2c maps there) | "mean" (shear_atoms' default;
+                                       # with a membrane its mean height lies inside the SiNx and the
+                                       # flake would shift by tilt × ~100 Å, ≈ 1 Å at 10 mrad)
+
+
+@dataclass
 class MoireFourDSTEMConfig:
     """Config for scripts/04a_fourdstem_moire.py."""
     structure: str = ""                # relaxed .extxyz from 02b (set with --set structure=...)
@@ -66,6 +79,7 @@ class MoireFourDSTEMConfig:
     method: str = "prism"              # "prism" or "multislice"
     prism_interpolation: int = 1
     membrane: MembraneConfig | None = None
+    tilt: SpecimenTiltConfig = field(default_factory=SpecimenTiltConfig)
     max_size_GB: float = 50.0          # refuse to start a scan whose dataset would be larger
 
 
@@ -207,6 +221,41 @@ def assemble(flake: Atoms, membrane: MembraneConfig | None) -> Atoms:
     combined.extend(slab)
     combined.info = dict(flake.info)
     return _with_vacuum(combined)
+
+
+def interface_height(atoms: Atoms) -> float:
+    """z (Å) midway between the metal planes of the two layers at the twisted interface (the top
+    layer of block 0 and the bottom layer of block 1), membrane atoms ignored. Works for a flake
+    turned over by `assemble` (block tags are kept)."""
+    layer, block = np.asarray(atoms.arrays[LAYER]), np.asarray(atoms.arrays[BLOCK])
+    metal = np.asarray(atoms.arrays[SUBLAYER]) == 1
+    if not ((block == 0).any() and (block == 1).any()):
+        raise ValueError("interface_height needs atoms of both blocks (BLOCK tags 0 and 1)")
+    z = atoms.get_positions()[:, 2]
+    below = metal & (layer == layer[block == 0].max())                  # top layer of the bottom block
+    above = metal & (layer == layer[block == 1].min())                  # bottom layer of the top block
+    return 0.5 * (float(z[below].mean()) + float(z[above].mean()))
+
+
+def apply_specimen_tilt(atoms: Atoms, cfg: SpecimenTiltConfig) -> Atoms:
+    """Tilted copy of the assembled cell: every atom moves along y by (z − z_pivot)·tan θ and
+    is wrapped into the cell (`sim.diffraction.shear_atoms` with the pivot of `cfg`). Records
+    ``specimen_tilt_mrad`` and ``tilt_pivot_A`` in ``atoms.info`` so 4a can put them in its
+    summary "frame" and 4c can match them. A zero angle returns `atoms` unchanged (no info)."""
+    if cfg.axis != "x":
+        raise ValueError(f"tilt.axis must be 'x', got {cfg.axis!r}")
+    if cfg.pivot not in ("interface", "mean"):
+        raise ValueError(f"tilt.pivot must be 'interface' or 'mean', got {cfg.pivot!r}")
+    if cfg.angle_mrad == 0.0:
+        return atoms
+    from wse2_4dstem.sim.diffraction import shear_atoms
+
+    pivot = interface_height(atoms) if cfg.pivot == "interface" else float(atoms.get_positions()[:, 2].mean())
+    tilted = shear_atoms(atoms, math.degrees(float(cfg.angle_mrad) * 1e-3), axis="x", z_pivot_A=pivot)
+    tilted.info = dict(atoms.info)
+    tilted.info["specimen_tilt_mrad"] = float(cfg.angle_mrad)
+    tilted.info["tilt_pivot_A"] = pivot
+    return tilted
 
 
 def _with_vacuum(atoms: Atoms) -> Atoms:

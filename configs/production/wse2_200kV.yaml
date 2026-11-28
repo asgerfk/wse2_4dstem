@@ -1,0 +1,8 @@
+# Production parameters at 200 kV, the voltage of the planned experiment (supervisor, 2026-11-28).
+# TODO(200kV): PROVISIONAL until 01a has run at 200 kV (convergence/wse2_200kV.yaml). Sampling
+# interpolated between the converged 80 kV (0.05 Å) and 300 kV (0.07 Å) values; phonons and
+# slicing converged at both ends, so they are kept.
+extends: production/wse2_80kV.yaml
+energy_eV: 200000
+potential:
+  sampling_A: 0.06

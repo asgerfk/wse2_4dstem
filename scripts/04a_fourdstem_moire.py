@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> None:
     source = read_structure(cfg.structure)
     if not source.info.get("relaxed"):
         print("[4a] note: this structure is not relaxed")
-    atoms = moire.assemble(moire.prepare_cell(source), cfg.membrane)
+    atoms = moire.apply_specimen_tilt(moire.assemble(moire.prepare_cell(source), cfg.membrane), cfg.tilt)
     cost = moire.estimate_cost(atoms, cfg)
     print("[4a] " + ", ".join(f"{key} {value}" for key, value in cost.items()))
 
@@ -46,8 +46,10 @@ def main(argv: list[str] | None = None) -> None:
         "structure_info": {key: source.info[key] for key in
                            ("material", "n_bottom", "n_top", "interface", "theta_actual", "a_used",
                             "moire_period_A", "relaxed", "forcefield", "stacking") if key in source.info},
-        "frame": {key: atoms.info[key] for key in
-                  ("frame_rotation_deg", "orthogonalisation_shear", "flipped_about_x")},
+        # specimen_tilt_mrad / tilt_pivot_A only for tilted runs (older runs: untilted)
+        "frame": {**{key: atoms.info[key] for key in
+                     ("frame_rotation_deg", "orthogonalisation_shear", "flipped_about_x")},
+                  **{key: atoms.info[key] for key in ("specimen_tilt_mrad", "tilt_pivot_A") if key in atoms.info}},
         "cost": cost,
         "com_range_mrad": [float(com_x.min()), float(com_x.max()),
                            float(com_y.min()), float(com_y.max())],

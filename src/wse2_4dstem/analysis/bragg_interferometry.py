@@ -65,6 +65,15 @@ BACKGROUNDS = ("none", "between_spots")
 
 
 @dataclass
+class NoiseConfig:
+    """Shot noise added to the disk integrals before the fit (experiment design: which dose).
+    Integrating Poisson pixels gives a Poisson sum, so drawing the noise on each integral is
+    exact and needs no noisy patterns. Off by default: simulations are noise-free."""
+    dose_e: float | None = None        # electrons per probe position; None → no noise
+    seed: int = 0
+
+
+@dataclass
 class BraggInterferometryConfig:
     """Config for scripts/04b_bragg_interferometry.py."""
     run: str = ""                      # 4a run directory (patterns.zarr, summary.json, run.json)
@@ -83,6 +92,7 @@ class BraggInterferometryConfig:
     smoothness: float = 0.3            # penalty weight towards the neighbour mean, in units of the
                                        # misfit's mean curvature; 0 → each position independent
                                        # (cos2 needs ~0.3 to stay on one ±U branch; 2026-11-21 scan)
+    noise: NoiseConfig = field(default_factory=NoiseConfig)
 
 
 @dataclass
@@ -281,16 +291,20 @@ def integrate_disks(patterns: np.ndarray, masks: np.ndarray) -> np.ndarray:
     return (flat @ weights.T).T.reshape(len(masks), nx, ny).astype(np.float64)
 
 
-def measure_disks(scan: ScanData, disks: DiskSet, region: str, background: str
-                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def measure_disks(scan: ScanData, disks: DiskSet, region: str, background: str,
+                  noise: NoiseConfig | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """(intensity, removed background, masks, disk/background ratio per disk) of a scan: each
     disk integrated over `region`, with the equal region between the spots subtracted for
-    background "between_spots". Shared by 4b and `analysis.disk_maps`."""
+    background "between_spots". With `noise`, shot noise is drawn on the raw disk and
+    between-spot integrals before scaling and subtraction. Shared by 4b and `analysis.disk_maps`."""
     radius = scan.semiangle_mrad * 1e-3 / scan.wavelength_A
     masks = disk_masks(disks, scan.kx, scan.ky, radius, region)
     between = background_masks(disks, scan.kx, scan.ky, radius, region)
     signal = integrate_disks(scan.patterns, masks)
-    diffuse = integrate_disks(scan.patterns, between) * (masks.sum(axis=(1, 2)) / between.sum(axis=(1, 2)))[:, None, None]
+    diffuse_raw = integrate_disks(scan.patterns, between)
+    if noise is not None:
+        signal, diffuse_raw = add_shot_noise([signal, diffuse_raw], float(noise.dose_e), noise.seed)
+    diffuse = diffuse_raw * (masks.sum(axis=(1, 2)) / between.sum(axis=(1, 2)))[:, None, None]
     removed = diffuse if background == "between_spots" else np.zeros_like(signal)
     intensity = signal - removed
     if (intensity.mean(axis=(1, 2)) <= 0).any():
@@ -634,6 +648,32 @@ def compare(aligned: np.ndarray, reference: np.ndarray, rigid: np.ndarray, a_A: 
 
 # --- driver-level ------------------------------------------------------------------------------
 
+def check_disk_separation(semiangle_mrad: float, wavelength_A: float, a_A: float) -> None:
+    """Raise if disks of different orders overlap, λ|g₁₀| < 2α (|g₁₀| = 2/(√3 a)): every model
+    here assumes each lens holds only the two disks of one beam. 4.4 mrad at 200 kV, 7.3 at 80."""
+    limit_mrad = 0.5 * wavelength_A * 2.0 / (math.sqrt(3.0) * a_A) * 1e3
+    if semiangle_mrad >= limit_mrad:
+        raise ValueError(f"α = {semiangle_mrad} mrad: disks of neighbouring orders overlap above "
+                         f"λ|g₁₀|/2 = {limit_mrad:.2f} mrad (λ = {wavelength_A:.5f} Å, a = {a_A:.4f} Å)")
+
+
+def add_shot_noise(integrals: list[np.ndarray], dose_e: float, seed: int) -> list[np.ndarray]:
+    """Poisson noise on raw (unscaled) region integrals: counts ~ Poisson(dose_e · I), returned
+    as counts / dose_e so the units stay "fraction of the incident beam" (4a's patterns sum to
+    ≈ 1 inside max_angle). Same shapes in and out; one `numpy.random.default_rng(seed)` draws
+    all arrays in order."""
+    if not dose_e > 0:
+        raise ValueError(f"noise.dose_e must be > 0, got {dose_e}")
+    rng = np.random.default_rng(seed)
+    noisy = []
+    for values in integrals:
+        values = np.asarray(values, float)
+        if (values < 0).any():
+            raise ValueError("shot noise needs non-negative intensities (raw integrals, before subtraction)")
+        noisy.append(rng.poisson(values * float(dose_e)) / float(dose_e))
+    return noisy
+
+
 def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
     """Steps 1–5 of the module docstring; writes ``bragg_fit.npz`` (data contract §4) and
     ``summary.json`` (config echo, disk table, fit history, comparison numbers) in the run
@@ -648,7 +688,9 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
     a = lattice_constant(scan.structure_info)
     theta = float(scan.structure_info["theta_actual"])
     disks = bragg_disks(a, theta, scan.frame, cfg.families)
-    intensity, background, masks, disk_over_background = measure_disks(scan, disks, cfg.region, cfg.background)
+    check_disk_separation(scan.semiangle_mrad, scan.wavelength_A, a)
+    intensity, background, masks, disk_over_background = measure_disks(
+        scan, disks, cfg.region, cfg.background, noise=cfg.noise if cfg.noise.dose_e is not None else None)
 
     points = grid_points(scan.x, scan.y)
     xy_structure = to_structure(points, scan.frame)

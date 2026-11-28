@@ -134,6 +134,9 @@ class BraggLibraryConfig:
     aperture_samples: int = 1          # 1 → normal incidence; n → plane waves on an n-point grid
                                        # inside the probe aperture (radius α), intensities averaged
     n_frozen_phonons: int | None = None   # None → as in the 4a run
+    specimen_tilt_mrad: float | None = None   # None → as in the 4a run (summary frame, 0 if absent);
+                                       # a number builds a library at another tilt, e.g. 0 to fit a
+                                       # tilted scan with an untilted model (tilt sensitivity)
     depth: DepthConfig = field(default_factory=DepthConfig)
     vertical: VerticalConfig = field(default_factory=VerticalConfig)
 
@@ -538,7 +541,37 @@ def _read_source(cfg: BraggLibraryConfig) -> dict[str, Any]:
     return {"info": info, "structure": str(config.get("structure", "")),
             "frame": dict(summary["frame"]), "energy_eV": float(config["energy_eV"]),
             "semiangle_mrad": float(config["probe"]["semiangle_mrad"]), "potential": potential,
-            "a_A": bi.lattice_constant(info), "flipped": bool(summary["frame"].get("flipped_about_x"))}
+            "a_A": bi.lattice_constant(info), "flipped": bool(summary["frame"].get("flipped_about_x")),
+            "specimen_tilt_mrad": float(summary["frame"].get("specimen_tilt_mrad", 0.0))}
+
+
+def specimen_tilt_of(cfg: BraggLibraryConfig, source: dict[str, Any]) -> float:
+    """The library's specimen tilt (mrad): the config's if set, else its 4a run's."""
+    return float(source["specimen_tilt_mrad"] if cfg.specimen_tilt_mrad is None else cfg.specimen_tilt_mrad)
+
+
+def tilt_library_stack(stack: "Atoms", tilt_mrad: float, frame: dict[str, Any]) -> "Atoms":
+    """The library stack sheared as 4a sheared the scanned cell: a tilt about the 4a frame's x
+    axis, pivot at the twisted interface (`sim.moire.interface_height`). The library stack lives
+    in the structure frame (turned over like the scan, but not rotated by
+    ``frame["frame_rotation_deg"]``), so the shear direction — 4a's y — must be rotated into it
+    first; `sim.diffraction.shear_atoms` only shears along y. Zero tilt returns `stack`."""
+    if tilt_mrad == 0.0:
+        return stack
+    from wse2_4dstem.sim.diffraction import shear_atoms_along
+    from wse2_4dstem.sim.moire import interface_height
+
+    direction = library_shear_direction(frame)
+    return shear_atoms_along(stack, math.degrees(float(tilt_mrad) * 1e-3), direction, interface_height(stack))
+
+
+def library_shear_direction(frame: dict[str, Any]) -> np.ndarray:
+    """4a's +y in the coordinates of the library stack: structure frame (`bi.to_structure` of a
+    vector), then mirrored in y if the stack was turned over, as `_library_stack` turns it."""
+    direction = bi.to_structure(np.array([0.0, 1.0]), frame)
+    if frame.get("flipped_about_x"):
+        direction[1] = -direction[1]
+    return direction
 
 
 def estimate_cost(cfg: BraggLibraryConfig) -> dict[str, Any]:
@@ -550,8 +583,9 @@ def estimate_cost(cfg: BraggLibraryConfig) -> dict[str, Any]:
 
     source = _read_source(cfg)
     vertical, _ = vertical_profile(cfg.vertical, source)
-    stack = shifted_stack(source["info"], source["a_A"], np.zeros(2), cfg.repeats, source["flipped"],
-                          vertical)
+    stack = tilt_library_stack(shifted_stack(source["info"], source["a_A"], np.zeros(2), cfg.repeats,
+                                             source["flipped"], vertical),
+                               specimen_tilt_of(cfg, source), source["frame"])
     potential = source["potential"]
     cell = np.diag(np.asarray(stack.cell))
     if potential.slicing == "atomic_planes":
@@ -600,6 +634,10 @@ def build_library(cfg: BraggLibraryConfig, run: "Run") -> BraggLibrary:
             "semiangle_mrad": source["semiangle_mrad"], "potential": to_dict(source["potential"]),
             "repeats": list(cfg.repeats), "aperture_samples": int(cfg.aperture_samples),
             "tilts_mrad": tilts.tolist(), "families": list(cfg.families)}
+    specimen_tilt = specimen_tilt_of(cfg, source)
+    if specimen_tilt != 0.0:                     # untilted libraries keep their meta as before
+        meta["specimen_tilt_mrad"] = specimen_tilt
+    frame = source["frame"]
     vertical, vertical_record = vertical_profile(cfg.vertical, source)
     if vertical is not None:                     # a material-height library keeps its meta as before
         meta["vertical"] = vertical_record
@@ -623,6 +661,8 @@ def build_library(cfg: BraggLibraryConfig, run: "Run") -> BraggLibrary:
             raise ValueError(f"{path} was built with another depth profile; start a new run")
         if not _same_heights(previous.meta.get("vertical"), meta.get("vertical")):
             raise ValueError(f"{path} was built with other plane heights; start a new run")
+        if float(previous.meta.get("specimen_tilt_mrad", 0.0)) != specimen_tilt:
+            raise ValueError(f"{path} was built at another specimen tilt; start a new run")
         intensity = previous.intensity
     basis = lattice_vectors(a)
     library = BraggLibrary(hk=hk, family=family, g_structure=g, shifts_fractional=grid,
@@ -634,14 +674,16 @@ def build_library(cfg: BraggLibraryConfig, run: "Run") -> BraggLibrary:
         for column in range(cfg.shifts):
             v = grid[row, column] @ basis
             if nodes is None:
-                stack = shifted_stack(info, a, v, cfg.repeats, flipped, vertical)
+                stack = tilt_library_stack(shifted_stack(info, a, v, cfg.repeats, flipped, vertical),
+                                           specimen_tilt, frame)
                 intensity[:, row, column] = simulate_entry(stack, material, source["potential"],
                                                            source["energy_eV"], spots, tilts)
                 continue
             for p, d_x in enumerate(nodes):
                 for q, d_y in enumerate(nodes):
-                    stack = depth_shifted_stack(info, a, v, np.array([d_x, d_y]), weights, cfg.repeats,
-                                                flipped, vertical)
+                    stack = tilt_library_stack(depth_shifted_stack(info, a, v, np.array([d_x, d_y]), weights,
+                                                                   cfg.repeats, flipped, vertical),
+                                               specimen_tilt, frame)
                     intensity[:, row, column, p, q] = simulate_entry(stack, material, source["potential"],
                                                                      source["energy_eV"], spots, tilts)
         save_library(library, path)
@@ -703,6 +745,11 @@ def check_matches(library: BraggLibrary, scan: "bi.ScanData") -> None:
         problems.append(f"α: library {library.meta['semiangle_mrad']} mrad (aperture-sampled), scan {scan.semiangle_mrad}")
     if not np.isfinite(library.intensity).all():
         problems.append("library is incomplete (resume its build)")
+    library_tilt = float(library.meta.get("specimen_tilt_mrad", 0.0))   # only a warning: fitting a
+    scan_tilt = float(scan.frame.get("specimen_tilt_mrad", 0.0))       # tilted scan with an untilted
+    if library_tilt != scan_tilt:                                      # library is the sensitivity test
+        warnings.warn(f"library built at specimen tilt {library_tilt} mrad, scan at {scan_tilt} mrad",
+                      stacklevel=2)
     if problems:
         raise ValueError("library does not match this scan: " + "; ".join(problems))
     theta_scan = scan.structure_info.get("theta_actual")
