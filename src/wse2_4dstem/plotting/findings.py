@@ -686,7 +686,7 @@ def plane_heights(cfg: FindingsConfig, run: "Run") -> list[Path]:
             untwisted[stacking] = (float(other.gaps_A[gap]),
                                    float(other.gaps_A[gap] - other.above_A[gap] - other.below_A[gap + 1]))
     extras = [[values[0] for values in untwisted.values()], [values[1] for values in untwisted.values()], []]
-    fig, axes = _new_figure(2.9, 1, 3, sharex=True)
+    fig, axes = _new_figure(3.15, 1, 3, sharex=True)
     limits = [(min(float(np.min(relaxed)), reference, *extra), max(float(np.max(relaxed)), reference, *extra))
               for (_, _, relaxed, reference), extra in zip(panels, extras)]
     span = 1.3 * max(high - low for low, high in limits)                # the same Å per inch in every panel
@@ -712,7 +712,8 @@ def plane_heights(cfg: FindingsConfig, run: "Run") -> list[Path]:
         axis.set_ylim(centre - span / 2, centre + span / 2)
         axis.yaxis.set_major_formatter("{x:.2f}")
         axis.tick_params(axis="y", labelsize=7)
-    axes[2].legend(*axes[0].get_legend_handles_labels(), loc="lower center", fontsize=6.5 if untwisted else 7)
+    handles, labels = axes[0].get_legend_handles_labels()              # below the panels: inside one it hides data
+    fig.legend(handles, labels, loc="outside lower center", ncol=len(labels), fontsize=7)
     _titles(fig, "The library's plane heights differ from the relaxed structure",
             f"parallel 6+6, θ = {_theta_label(cfg.theta)}, on the substrate; mean height of each atomic plane, same Å scale in "
             "all panels; vertical line: twisted interface")
@@ -728,7 +729,7 @@ def disk_contrast(cfg: FindingsConfig, run: "Run") -> list[Path]:
     rows = contrast_rows(cfg)
     cases = ["twisted", *[name for name in cfg.untwisted_stackings if any(row["case"] == name for row in rows)]]
     groups = [("1p1", False), ("1p1", True), ("6p6", False), ("6p6", True)]
-    offsets = np.linspace(-0.27, 0.27, len(cases)) if len(cases) > 1 else np.zeros(1)
+    offsets = np.linspace(-0.3, 0.3, len(cases)) if len(cases) > 1 else np.zeros(1)
     fig, axes = _new_figure(3.3, 1, 2, sharey=True)
     for axis, family in zip(axes, ("10", "11")):
         for position, (stack, membrane) in enumerate(groups):
@@ -739,11 +740,13 @@ def disk_contrast(cfg: FindingsConfig, run: "Run") -> list[Path]:
                     continue
                 values = np.sort(chosen[0]["contrast"])
                 values = values[values > 0]
-                x = position + offset + np.linspace(-0.05, 0.05, len(values))
+                x = position + offset                    # one column per case; its disks stack along y
                 twisted = case == "twisted"
-                axis.scatter(x, values, s=20, marker="o" if twisted else UNTWISTED_MARKERS[case],
-                             color=PARALLEL_COLOUR if twisted else SECONDARY, edgecolors="white", linewidths=0.5,
-                             zorder=3, label=None if position else (f"θ = {_theta_label(cfg.theta)}" if twisted else f"no twist, {case}"))
+                colour = PARALLEL_COLOUR if twisted else SECONDARY
+                axis.vlines(x, values.min(), values.max(), color=colour, linewidth=0.8, alpha=0.6, zorder=2)
+                axis.scatter(np.full(len(values), x), values, s=18, marker="o" if twisted else UNTWISTED_MARKERS[case],
+                             color=colour, alpha=0.75, linewidths=0, zorder=3,
+                             label=None if position else (f"θ = {_theta_label(cfg.theta)}" if twisted else f"no twist, {case}"))
         axis.set_yscale("log")
         axis.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
         axis.yaxis.set_minor_formatter(NullFormatter())
