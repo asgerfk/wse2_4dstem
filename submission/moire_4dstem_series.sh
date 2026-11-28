@@ -109,7 +109,7 @@ latest() {  # newest run directory <task>/<name>_<YYYYmmdd-HHMMSS>, or nothing.
 }
 
 queued() {  # is an LSF job with this name pending or running?
-    command -v bjobs >/dev/null && bjobs -J "$1" 2>/dev/null | grep -q "$1"
+    command -v bjobs >/dev/null && bjobs -w -J "$1" 2>/dev/null | grep -q -- "$1"  # -w: bjobs cuts names to 10 chars otherwise
 }
 
 run_or_print() {
