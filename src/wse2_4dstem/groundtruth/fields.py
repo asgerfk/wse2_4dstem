@@ -27,7 +27,8 @@ from wse2_4dstem.structures.twisted import minimum_image_xy
 
 GROUNDTRUTH_SCHEMA_VERSION = 1
 
-_SUBLATTICES = {"metal": SUBLAYER_METAL}
+_SUBLATTICES = {"metal": SUBLAYER_METAL,      # MX₂
+                "lattice": SUBLAYER_METAL}    # the same tag by its general name (carbon)
 
 
 @dataclass
@@ -210,6 +211,8 @@ def compute_all(atoms: Atoms, cfg: GroundTruthConfig) -> GroundTruthMaps:
             "twisted_interface": twisted_interface if twisted_interface in interfaces else None,
         },
     }
+    # TODO(5c): meta["layer_heights_A"] = mean z of each layer's sublayer-1 atoms (relaxed),
+    # so depth can be given in Å; optional key, older maps lack it (contract §3, no version bump)
     maps = GroundTruthMaps(x=grid[0], y=grid[1], fields=fields, units=units, meta=meta)
     maps.meta["summary"]["depth_profile"] = depth_profile(maps)
     return maps

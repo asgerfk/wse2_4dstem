@@ -1,0 +1,20 @@
+# Material registry entry → wse2_4dstem.materials.Material
+# Task 5 (side project): depth of the twist relaxation in few-layer graphite vs diamond.
+# One layer = one graphene sheet. Graphene is 6-fold symmetric, so `parallel` and
+# `antiparallel` twisted stacks are the same structure up to a translation of the moiré.
+name: graphite
+formula: C
+a_A: 2.4612               # Bernal graphite, in-plane
+d_interlayer_A: 3.354     # c/2 with c = 6.708 Å
+basis:                    # sublayer 1 = A (on the lattice point), 2 = B, both at the same height
+  - {element: C, site: lattice, z_A: 0.0, sublayer: 1}
+  - {element: C, site: offset,  z_A: 0.0, sublayer: 2}
+stacking:                 # Bernal (AB): A of layer i+1 over B of layer i, B over a hexagon centre
+  - {orientation: 0, shift_thirds: 0}
+  - {orientation: 0, shift_thirds: 1}
+termination: null
+dw_sigmas_A:
+  C: null                 # not needed: task 5 only relaxes, no multislice
+sources:
+  a_A: "TODO: verify — Baskin & Meyer, Phys. Rev. 100, 544 (1955): a = 2.4612 Å, c = 6.708 Å"
+  d_interlayer_A: "same reference"

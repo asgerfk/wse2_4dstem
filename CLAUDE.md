@@ -22,9 +22,12 @@
 - Hexagonal basis a1 = (a, 0), a2 = (a/2, a·√3/2) (same as the BSc hBN code); reciprocal
   vectors in 1/Å without 2π (abTEM convention).
 - Per-atom tags: `layer` (0 = bottom), `block` (0 bottom, 1 top), `sublayer`
-  (0 chalcogen below metal, 1 metal, 2 chalcogen above), `atom_uid`.
+  (0 chalcogen below metal, 1 metal, 2 chalcogen above), `atom_uid`. For other materials
+  (task 5) sublayer 1 is the atom on the lattice point, 2 the other one, 3 the H caps of
+  diamond's outer surfaces; a diamond "layer" is a (111) bilayer.
 - `interface` = relative orientation of the two layers that touch at the twisted interface:
-  `parallel` ≈ θ (R-type), `antiparallel` ≈ 180° + θ (H-type). Each block is internally 2H.
+  `parallel` ≈ θ (R-type), `antiparallel` ≈ 180° + θ (H-type). Each block is internally 2H
+  (graphite: Bernal, diamond: ABC; `materials.Material.stacking`).
 - Tilt series: tilt about x; excitation error s_z = g_y·tan θ + |g|²/(2·k0).
 - Tilt is applied by shearing the atoms (`tilt.mode: shear_atoms`), not with abTEM's tilted
   propagator — the propagator's in-slice projection error depends strongly on slicing.

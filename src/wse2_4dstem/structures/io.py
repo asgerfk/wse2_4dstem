@@ -10,7 +10,7 @@ import numpy as np
 from ase import Atoms
 from ase.io import read, write
 
-from wse2_4dstem.structures import (BLOCK, LAYER, POSITIONS_RIGID, SUBLAYER, UID)
+from wse2_4dstem.structures import (BLOCK, LAYER, POSITIONS_RIGID, SUBLAYER, SUBLAYER_TERMINATION, UID)
 
 STRUCTURE_SCHEMA_VERSION = 1
 
@@ -36,8 +36,10 @@ def finalize_structure(atoms: Atoms, **info) -> Atoms:
 def validate_structure(atoms: Atoms) -> None:
     """Raise ValueError listing every missing/inconsistent array or info key.
 
-    Also checks: layer indices 0..n_bottom+n_top−1 all present, three sublayers per layer,
-    unique atom_uid, schema_version supported.
+    Also checks: layer indices 0..n_bottom+n_top−1 all present, every layer holds exactly the
+    sublayers of the material's basis with equal counts (0, 1, 2 for MX₂; 1, 2 for graphite
+    and diamond), termination atoms (sublayer 3) only in the bottom and top layer and one per
+    site there (two per site in a one-layer stack), unique atom_uid, schema_version supported.
     """
     problems: list[str] = []
 
@@ -60,10 +62,23 @@ def validate_structure(atoms: Atoms) -> None:
             problems.append(f"layer indices {sorted(present)} != 0..{n_layers - 1}")
 
         sublayers = np.asarray(atoms.arrays[SUBLAYER])
+        expected = _basis_sublayers(str(atoms.info["material"]))
         for layer in sorted(present):
-            counts = np.bincount(sublayers[layers == layer], minlength=3)
-            if not (counts[0] == counts[1] == counts[2]):
-                problems.append(f"layer {layer}: sublayer counts {counts.tolist()} are not equal")
+            values, counts = np.unique(sublayers[layers == layer], return_counts=True)
+            found = dict(zip(values.tolist(), counts.tolist()))
+            caps = found.pop(SUBLAYER_TERMINATION, 0)
+            if set(found) != expected:
+                problems.append(f"layer {layer}: sublayers {sorted(found)} != {sorted(expected)} "
+                                f"of material '{atoms.info['material']}'")
+                continue
+            if len(set(found.values())) != 1:
+                problems.append(f"layer {layer}: sublayer counts {found} are not equal")
+                continue
+            sites = next(iter(found.values()))
+            allowed = (0 if layer not in (0, n_layers - 1) else sites if n_layers > 1 else 2 * sites)
+            if caps not in (0, allowed):
+                problems.append(f"layer {layer}: {caps} termination atoms (allowed: one per site, "
+                                f"in the bottom and top layer only)")
 
         uids = np.asarray(atoms.arrays[UID])
         if len(np.unique(uids)) != len(uids):
@@ -79,6 +94,15 @@ def validate_structure(atoms: Atoms) -> None:
 
     if problems:
         raise ValueError("invalid structure (docs/data_contracts.md §1):\n  - " + "\n  - ".join(problems))
+
+
+def _basis_sublayers(material: str) -> set[int]:
+    """Sublayers of a registry material's layer basis ({0, 1, 2} if it is not in the registry)."""
+    from wse2_4dstem.materials import list_materials, load_material
+
+    if material not in list_materials():
+        return {0, 1, 2}
+    return {atom.sublayer for atom in load_material(material).layer_basis()}
 
 
 def write_structure(atoms: Atoms, path: str | Path) -> Path:

@@ -6,7 +6,7 @@ from typing import Literal
 import numpy as np
 from ase import Atoms
 
-from wse2_4dstem.materials import Material
+from wse2_4dstem.materials import Material, StackingStep
 from wse2_4dstem.structures import (BLOCK, LAYER, SUBLAYER, SUBLAYER_METAL,
                                     SUBLAYER_X_BOTTOM, SUBLAYER_X_TOP)
 
@@ -84,7 +84,8 @@ def build_monolayer(
     return atoms
 
 
-def stacking_sequence(n_layers: int, first_orientation: Orientation = 0
+def stacking_sequence(n_layers: int, first_orientation: Orientation = 0,
+                      period: list[StackingStep] | None = None,
                       ) -> list[tuple[Orientation, tuple[float, float]]]:
     """Orientation and metal position (fractional) of each layer in a 2H block.
 
@@ -95,7 +96,20 @@ def stacking_sequence(n_layers: int, first_orientation: Orientation = 0
         orientation(i+1) = flip(orientation(i))
 
     which reproduces the natural 2H (AA′) polytype of WSe₂ for any starting orientation.
+
+    `period` (task 5): an explicit `Material.stacking` instead of 2H — layer i takes step
+    i mod len(period), lattice point at shift_thirds·(1/3, 1/3); for
+    ``first_orientation = 180`` every orientation is flipped and every shift negated (the
+    block rotated by 180°). The 2H period [(0, 0), (180, 1)] gives the recursion above up to
+    lattice vectors (tested). MX₂ materials keep using the recursion (``period=None``),
+    whose unreduced fractions fix today's atom order.
     """
+    if period is not None:
+        sign = -1 if first_orientation == 180 else 1
+        steps = [period[index % len(period)] for index in range(n_layers)]
+        return [(flip(step.orientation) if first_orientation == 180 else step.orientation,
+                 (sign * step.shift_thirds / 3, sign * step.shift_thirds / 3))
+                for step in steps]
     sequence: list[tuple[Orientation, tuple[float, float]]] = []
     orientation: Orientation = first_orientation
     metal = np.zeros(2)

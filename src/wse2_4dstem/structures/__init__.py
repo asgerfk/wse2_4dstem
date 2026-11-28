@@ -13,5 +13,6 @@ UID = "atom_uid"
 POSITIONS_RIGID = "positions_rigid"
 
 SUBLAYER_X_BOTTOM = 0   # chalcogen below the metal plane
-SUBLAYER_METAL = 1
-SUBLAYER_X_TOP = 2      # chalcogen above the metal plane
+SUBLAYER_METAL = 1      # the atom on the layer's lattice point (metal; for carbon A / lower atom)
+SUBLAYER_X_TOP = 2      # chalcogen above the metal plane (graphene B, diamond upper atom)
+SUBLAYER_TERMINATION = 3   # task 5: H capping an outer surface (only in the bottom and top layer)

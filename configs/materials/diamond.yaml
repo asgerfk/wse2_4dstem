@@ -1,0 +1,31 @@
+# Material registry entry → wse2_4dstem.materials.Material
+# Task 5 (side project): diamond seen along [111] as a stack of (111) bilayers, so a twisted
+# N+N "stack" is a (111) twist grain boundary between two N-bilayer slabs, bonded across.
+#
+# One layer = one bilayer, cut at the shuffle plane: a lower atom on the lattice point and an
+# upper atom at the offset, bonded to each other by three bonds; the upper atom of bilayer i
+# bonds straight up to the lower atom of bilayer i+1. With this cut every surface atom has one
+# vertical dangling bond, capped with H (`termination`).
+#
+# Interfaces: `parallel` (≈ θ) relaxes towards domains of perfect crystal; `antiparallel`
+# (≈ 60° + θ, the top slab rotated 180° about [111]) towards domains of the Σ3 twin boundary,
+# where every bond is intact but eclipsed across the interface.
+#
+# All values from a_c = 3.5668 Å (room temperature).
+name: diamond
+formula: C
+a_A: 2.52214              # a_c / √2, in-plane lattice constant of a (111) plane
+d_interlayer_A: 2.05929   # a_c / √3, bilayer to bilayer
+basis:
+  - {element: C, site: lattice, z_A: 0.0,     sublayer: 1}   # lower atom
+  - {element: C, site: offset,  z_A: 0.51482, sublayer: 2}   # upper atom, a_c·√3/12 higher
+stacking:                 # ABC: each bilayer's lattice point sits under the previous upper atom
+  - {orientation: 0, shift_thirds: 0}
+  - {orientation: 0, shift_thirds: 1}
+  - {orientation: 0, shift_thirds: 2}
+termination: {element: H, bond_A: 1.09}   # starting C–H length; the relaxation sets REBO's own
+dw_sigmas_A:
+  C: null                 # not needed: task 5 only relaxes, no multislice
+sources:
+  a_A: "TODO: verify — diamond a_c = 3.5668 Å at room temperature (e.g. Stoupin & Shvyd'ko, PRL 104, 085901 (2010))"
+  d_interlayer_A: "geometry of the ideal diamond lattice from a_c"

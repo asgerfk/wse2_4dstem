@@ -1,0 +1,3 @@
+# Task 5: relax twisted graphite. Set the input with --set structure=<02a structure.extxyz>
+extends: relax/default.yaml
+forcefield: rebo_ilp_graphite

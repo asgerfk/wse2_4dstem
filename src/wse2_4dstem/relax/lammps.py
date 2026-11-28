@@ -155,6 +155,7 @@ PACKAGE_OF_STYLE = {          # only used to name the package to enable in the e
     "full": "MOLECULE", "molecular": "MOLECULE",
     "sw": "MANYBODY", "sw/mod": "MANYBODY",
     "ilp/tmd": "INTERLAYER", "kolmogorov/crespi/full": "INTERLAYER",
+    "rebo": "MANYBODY", "ilp/graphene/hbn": "INTERLAYER",
 }
 
 
@@ -182,9 +183,9 @@ def check_lammps_build(ff: ForceField, site: Site) -> None:
         raise RuntimeError(f"`{' '.join(command)}` failed (exit {result.returncode}):\n{result.stderr[-1000:]}")
 
     styles = parse_style_lists(result.stdout)
-    needed = [("atom styles", ff.atom_style),
-              ("pair styles", ff.intralayer.pair_style),
-              ("pair styles", ff.interlayer.pair_style)]
+    needed = [("atom styles", ff.atom_style), ("pair styles", ff.intralayer.pair_style)]
+    if ff.interlayer is not None:
+        needed.append(("pair styles", ff.interlayer.pair_style))
     missing = [(kind, name) for kind, name in needed if name not in styles.get(kind, set())]
     if missing:
         lines = [f"  {kind[:-1]} '{name}'" + (f" (package {PACKAGE_OF_STYLE[name]})" if name in PACKAGE_OF_STYLE else "")

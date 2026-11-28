@@ -36,3 +36,20 @@ potentials — `ilp/tmd` is the supported path.
 
 Record where it came from (paper, table, URL, date) in this README, and check that the element
 labels match `sublayer_elements` in the force-field YAML.
+
+## For `rebo_ilp_graphite` and `rebo_diamond` (task 5)
+
+Both ship with LAMMPS; copy them from `potentials/` like the files above:
+
+| File | Style | Notes |
+|---|---|---|
+| `CH.rebo` | `rebo` | 2nd-generation REBO for C and H (Brenner et al. 2002) |
+| `BNCH.ILP` | `ilp/graphene/hbn`, interlayer | ILP for graphene/hBN/C–H; check it has a `C C` entry |
+
+```bash
+cp $LAMMPS_ROOT/potentials/CH.rebo   configs/forcefields/params/
+cp $LAMMPS_ROOT/potentials/BNCH.ILP  configs/forcefields/params/
+```
+
+`rebo` is in **MANYBODY** and `ilp/graphene/hbn` in **INTERLAYER**, which the private build
+on the cluster already has (it runs `sw/mod` + `ilp/tmd`); `lmp -h` confirms.

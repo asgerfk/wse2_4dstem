@@ -9,6 +9,12 @@ interface** (what reconstructs):
                                  2H stacking
 
 Which one a sample has depends on how it was made — see `fabrication.interface_for`.
+
+Task 5 (carbon): the same builder makes twisted few-layer graphite (``parallel`` and
+``antiparallel`` are the same structure there, graphene being 6-fold symmetric) and diamond
+(111) twist grain boundaries, where a "layer" is a (111) bilayer, ``parallel`` relaxes towards
+perfect-crystal domains and ``antiparallel`` (≈ 60° + θ) towards Σ3-twin domains. See
+``configs/materials/{graphite,diamond}.yaml``.
 """
 from __future__ import annotations
 
@@ -21,7 +27,7 @@ import numpy as np
 from ase import Atoms
 
 from wse2_4dstem.materials import Material, load_material
-from wse2_4dstem.structures import (BLOCK, LAYER, SUBLAYER, SUBLAYER_METAL,
+from wse2_4dstem.structures import (BLOCK, LAYER, SUBLAYER, SUBLAYER_METAL, SUBLAYER_TERMINATION,
                                     SUBLAYER_X_BOTTOM, SUBLAYER_X_TOP)
 from wse2_4dstem.structures.commensurate import moire_period_A, nearest_commensurate
 from wse2_4dstem.structures.io import finalize_structure
@@ -99,23 +105,36 @@ def _lattice_constant(cfg: TwistedStackConfig, material: Material) -> float:
 def stack_layers(material: Material, n_bottom: int, n_top: int, interface: Interface,
                  bases: dict[int, np.ndarray], points: dict[int, np.ndarray],
                  vacuum_A: float) -> tuple[list[Atoms], float]:
-    """Steps 2–4 of `build_twisted_stack`: the per-layer Atoms of a bottom and a top 2H block
+    """Steps 2–4 of `build_twisted_stack`: the per-layer Atoms of a bottom and a top block
     (block 0/1 with lattice basis `bases[block]` and lattice sites `points[block]`), and the
     cell height. Shared with the untwisted, shifted stacks of the Bragg library (task 4c), so
-    both use the same orientations, metal offsets and z positions."""
-    bottom_sequence = stacking_sequence(n_bottom, 0)
+    both use the same orientations, metal offsets and z positions.
+
+    Each layer is ``material.layer_basis()`` on every lattice site, atoms ordered by basis
+    entry (for MX₂: all sublayer-0 atoms, then 1, then 2, as before task 5). Blocks follow
+    ``material.stacking`` (2H recursion for MX₂). Reference planes (sublayer 1) are
+    ``d_interlayer_A`` apart, across the interface too; the cell height is
+    (n − 1)·d + (max − min of the basis z_A) + vacuum, plus 2·bond_A with a termination, which
+    `terminate_surfaces` adds here. The top block's first lattice point sits over the bottom
+    block's last one: for diamond that is not a bonded registry at the rotation centre, which
+    only translates the moiré (every registry occurs in the cell)."""
+    period = material.stacking               # None → 2H recursion (keeps the MX₂ atom order)
+    bottom_sequence = stacking_sequence(n_bottom, 0, period)
     last_orientation, last_metal = bottom_sequence[-1]
     first_top: Orientation = last_orientation if interface == "parallel" else flip(last_orientation)
     top_sequence = [
         (orientation, (metal[0] + last_metal[0], metal[1] + last_metal[1]))
-        for orientation, metal in stacking_sequence(n_top, first_top)
+        for orientation, metal in stacking_sequence(n_top, first_top, period)
     ]
+
+    atom_basis = material.layer_basis()
+    heights = [atom.z_A for atom in atom_basis]
+    cap = material.termination.bond_A if material.termination is not None else 0.0
 
     n_layers = n_bottom + n_top
     spacing = material.d_interlayer_A
-    height = material.chalcogen_height_A
-    z_first_metal = vacuum_A / 2 + height
-    cell_height = (n_layers - 1) * spacing + 2 * height + vacuum_A
+    z_first_metal = vacuum_A / 2 + cap - min(heights)
+    cell_height = (n_layers - 1) * spacing + (max(heights) - min(heights)) + 2 * cap + vacuum_A
 
     layers: list[Atoms] = []
     for index, (orientation, metal_frac) in enumerate([*bottom_sequence, *top_sequence]):
@@ -124,26 +143,61 @@ def stack_layers(material: Material, n_bottom: int, n_top: int, interface: Inter
         layer_points = points[block]
         z_metal = z_first_metal + index * spacing
 
-        metal_xy = layer_points + np.asarray(metal_frac) @ layer_basis
-        chalcogen_xy = layer_points + (np.asarray(metal_frac)
-                                       + np.asarray(CHALCOGEN_OFFSET[orientation])) @ layer_basis
-
+        site_xy = {
+            "lattice": layer_points + np.asarray(metal_frac) @ layer_basis,
+            "offset": layer_points + (np.asarray(metal_frac)
+                                      + np.asarray(CHALCOGEN_OFFSET[orientation])) @ layer_basis,
+        }
         n_sites = len(layer_points)
-        positions = np.vstack([
-            np.column_stack([chalcogen_xy, np.full(n_sites, z_metal - height)]),
-            np.column_stack([metal_xy, np.full(n_sites, z_metal)]),
-            np.column_stack([chalcogen_xy, np.full(n_sites, z_metal + height)]),
-        ])
-        symbols = ([material.chalcogen] * n_sites + [material.metal] * n_sites
-                   + [material.chalcogen] * n_sites)
+        positions = np.vstack([np.column_stack([site_xy[atom.site], np.full(n_sites, z_metal + atom.z_A)])
+                               for atom in atom_basis])
+        symbols = [atom.element for atom in atom_basis for _ in range(n_sites)]
 
         layer = Atoms(symbols=symbols, positions=positions, pbc=True)
-        layer.set_array(LAYER, np.full(3 * n_sites, index, dtype=int))
-        layer.set_array(BLOCK, np.full(3 * n_sites, block, dtype=int))
-        layer.set_array(SUBLAYER, np.repeat(
-            [SUBLAYER_X_BOTTOM, SUBLAYER_METAL, SUBLAYER_X_TOP], n_sites).astype(int))
+        layer.set_array(LAYER, np.full(len(layer), index, dtype=int))
+        layer.set_array(BLOCK, np.full(len(layer), block, dtype=int))
+        layer.set_array(SUBLAYER, np.repeat([atom.sublayer for atom in atom_basis], n_sites).astype(int))
         layers.append(layer)
-    return layers, cell_height
+    return terminate_surfaces(layers, material), cell_height
+
+
+def terminate_surfaces(layers: list[Atoms], material: Material) -> list[Atoms]:
+    """Cap both outer surfaces with ``material.termination`` (no-op when it is None).
+
+    One atom per lattice site, ``bond_A`` straight below every atom of the lowest plane of
+    layers[0] and straight above every atom of the highest plane of layers[-1]; tagged with
+    that layer's `layer` and `block` and ``sublayer = SUBLAYER_TERMINATION``, appended after
+    the layer's own atoms. Only valid for vertical dangling bonds (diamond (111) cut at the
+    shuffle plane), so it raises unless exactly one basis atom lies in each capped plane.
+    """
+    termination = material.termination
+    if termination is None:
+        return layers
+    atom_basis = material.layer_basis()
+    heights = np.array([atom.z_A for atom in atom_basis])
+
+    def capped(layer: Atoms, plane_z: float, direction: int) -> Atoms:
+        owners = [atom.sublayer for atom in atom_basis if abs(atom.z_A - plane_z) < 1e-9]
+        if len(owners) != 1:
+            raise ValueError(f"material '{material.name}': the {'lowest' if direction < 0 else 'highest'} "
+                             f"plane of a layer holds {len(owners)} basis atoms; termination needs exactly one")
+        mask = np.asarray(layer.arrays[SUBLAYER]) == owners[0]
+        positions = layer.get_positions()[mask] + np.array([0.0, 0.0, direction * termination.bond_A])
+        caps = Atoms(symbols=[termination.element] * len(positions), positions=positions, pbc=True)
+        for name, value in ((LAYER, layer.arrays[LAYER][0]), (BLOCK, layer.arrays[BLOCK][0]),
+                            (SUBLAYER, SUBLAYER_TERMINATION)):
+            caps.set_array(name, np.full(len(caps), value, dtype=int))
+        return layer + caps
+
+    layers = list(layers)
+    layers[0] = capped(layers[0], float(heights.min()), -1)
+    layers[-1] = capped(layers[-1], float(heights.max()), +1)
+    return layers
+
+
+def n_atoms_per_site(material: Material, n_layers: int) -> int:
+    """Atoms per lattice site of an n-layer stack: basis atoms per layer, plus the two caps."""
+    return len(material.layer_basis()) * n_layers + (2 if material.termination is not None else 0)
 
 
 def build_twisted_stack(cfg: TwistedStackConfig) -> Atoms:
@@ -154,8 +208,9 @@ def build_twisted_stack(cfg: TwistedStackConfig) -> Atoms:
          `a_from_forcefield` is set, else ``material.a_A``.
       1. ``nearest_commensurate(cfg.theta_deg, cfg.r)`` → cell and θ_actual; warn if
          |θ_actual − θ_requested| is large.
-      2. Bottom block: `n_bottom` layers of 2H on the supercell.
-      3. Top block: `n_top` layers of 2H, lattice rotated by θ_actual about the origin
+      2. Bottom block: `n_bottom` layers stacked as the material's natural crystal (2H for
+         MX₂, Bernal for graphite, ABC for diamond) on the supercell.
+      3. Top block: `n_top` layers stacked the same way, lattice rotated by θ_actual about the origin
          (the rotation centre only translates the moiré). The orientation of its lowest layer
          is set from `interface`: same orientation as the bottom block's top layer for
          ``parallel``, opposite (180°) for ``antiparallel``. Its metal sublattice starts at the
@@ -164,6 +219,8 @@ def build_twisted_stack(cfg: TwistedStackConfig) -> Atoms:
       4. z: continuous spacing ``d_interlayer`` across the interface.
       5. Tags: ``layer``, ``block``, ``sublayer``, ``atom_uid``, ``positions_rigid`` = positions;
          info per docs/data_contracts.md.
+      6. Outer surfaces capped by `terminate_surfaces` (inside `stack_layers`) if the material
+         has a termination (diamond).
     Raises ValueError if the atom count would exceed `max_atoms`.
     """
     if cfg.n_bottom < 1 or cfg.n_top < 1:
@@ -178,7 +235,7 @@ def build_twisted_stack(cfg: TwistedStackConfig) -> Atoms:
     cell = nearest_commensurate(cfg.theta_deg, cfg.r)
 
     n_layers = cfg.n_bottom + cfg.n_top
-    n_atoms = 3 * cell.n_sites_per_layer * n_layers
+    n_atoms = n_atoms_per_site(material, n_layers) * cell.n_sites_per_layer
     if n_atoms > cfg.max_atoms:
         raise ValueError(
             f"θ = {cell.theta_deg:.3f}° with {n_layers} layers needs {n_atoms} atoms "

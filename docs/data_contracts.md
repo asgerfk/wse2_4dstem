@@ -15,7 +15,7 @@ Produced by step 2a (builder), rewritten by 2b (relaxation), read by 2c, 1b and 
 |---|---|---|
 | `layer` | int | Layer index, 0 = bottom layer of the whole stack |
 | `block` | int | 0 = bottom block, 1 = top (twisted) block; single-orientation stacks are all 0 |
-| `sublayer` | int | 0 = chalcogen below the metal plane, 1 = metal, 2 = chalcogen above |
+| `sublayer` | int | MX₂: 0 = chalcogen below the metal plane, 1 = metal, 2 = chalcogen above. In general (the material's `basis`): 1 = the atom on the layer's lattice point, 0/2 the other basis atoms below/above it (graphite: 1 = A, 2 = B; diamond (111) bilayer: 1 = lower, 2 = upper atom), and 3 = a terminating atom (H) on an outer surface, one per site, only in the bottom and top layer. Every layer holds exactly its material's basis sublayers, in equal numbers |
 | `atom_uid` | int | Stable id assigned by the builder; survives relaxation and re-ordering |
 | `positions_rigid` | float (3) | Position in the unrelaxed (rigid) structure — reference for displacement fields. If the relaxation changed the in-plane cell (`fix_inplane_cell: false`), it is mapped into the final cell, so displacements hold no uniform strain; that part is `info["inplane_area_strain"]` |
 
@@ -52,7 +52,7 @@ Written by `wse2_4dstem.groundtruth.fields.save_maps`.
 | `x`, `y` | 1D grid coordinates (Å) |
 | `field__<name>` | 2D (or stacked 3D: layer/interface × y × x) arrays, e.g. `field__interlayer_spacing` |
 | `units__<name>` | Unit string for each field |
-| `meta` | JSON string: source structure, layers/interfaces covered, grid spacing, in-plane cell (`cell_xy_A`), schema version, and `summary` (incl. `depth_profile`: spreads per layer/interface vs position from the twisted interface) |
+| `meta` | JSON string: source structure, layers/interfaces covered, grid spacing, in-plane cell (`cell_xy_A`), schema version, and `summary` (incl. `depth_profile`: spreads per layer/interface vs position from the twisted interface). *Planned (task 5):* optional `layer_heights_A`, the mean height of each layer's sublayer-1 atoms |
 
 ## 4. Bragg-interferometry fit (`bragg_fit.npz`) — `bragg_schema_version = 1`
 

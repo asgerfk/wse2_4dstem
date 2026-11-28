@@ -313,3 +313,40 @@ def layer_displacements(atoms: "Atoms", layers: list[int], path, *, kind: str = 
     fig.savefig(path)
     plt.close(fig)
     print(f"  -> {path}")
+
+
+def elastic_fits(result, run: "Run") -> None:
+    """Task 5b: E(γ) − E(0) per atom for the xy (C66) and xz (C44) shears, with the harmonic
+    term ½·C·V·γ² of the fit (the quartic fit's curvature) as a line."""
+    import matplotlib
+    matplotlib.use("Agg")
+    from wse2_4dstem.relax.elastic import GPA_PER_EV_PER_A3
+
+    strains = np.asarray(result.strains)
+    dense = np.linspace(strains.min(), strains.max(), 200)
+    fig, axes = figure(width_frac=1.0, aspect=0.45, ncols=2, squeeze=False)
+    for axis, (kind, modulus, name) in zip(axes[0], (("xy", result.c66_GPa, "C66"), ("xz", result.c44_GPa, "C44"))):
+        per_atom = 1e3 / result.n_atoms
+        axis.plot(strains, np.asarray(result.energies_eV[kind]) * per_atom, "o", color=PARALLEL_COLOUR,
+                  markersize=4, label="LAMMPS, ions relaxed")
+        harmonic = 0.5 * modulus / GPA_PER_EV_PER_A3 * result.volume_A3 * dense ** 2 * per_atom
+        axis.plot(dense, harmonic, color="k", linewidth=0.8, label=f"½·{name}·V·γ², {name} = {modulus:.3g} GPa")
+        axis.set_xlabel(f"engineering shear γ ({kind})")
+        axis.set_ylabel("E − E(0) per atom (meV)")
+        axis.legend(fontsize=6)
+    _close(fig, run.path("shear_fits.png"))
+
+
+def depth_comparison(summary: dict, run: "Run") -> None:
+    """Task 5c figures from `analysis.depth_comparison.compare`:
+
+    depth_profiles.png   w against depth in Å (left) and in moiré periods z/L (right), one
+                         colour per group, lightness by θ; predictions dashed; log y
+    decay_vs_theta.png   one-step and fitted decay length (Å) against θ per group, with the
+                         first-harmonic prediction as a line
+    interface.png        interface rms reconstruction and local-twist spread against θ
+
+    TODO(5c).
+    """
+    raise NotImplementedError("TODO(5c): depth_comparison figures")
+

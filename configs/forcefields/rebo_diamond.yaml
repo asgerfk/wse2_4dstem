@@ -1,0 +1,22 @@
+# Force field → wse2_4dstem.relax.forcefields.ForceField
+# Task 5: diamond (111) twist grain boundaries, H-terminated outer surfaces.
+name: rebo_diamond
+description: >
+  REBO (2nd-generation Brenner) on all atoms, C and H; no interlayer term — the bilayers are
+  covalently bonded. Known weakness: REBO's switching function (1.7–2.0 Å) adds spurious
+  forces to stretched bonds, which matters in the dislocation cores of the twist boundary but
+  not in the elastic far field that the depth profile measures. If cores look odd, compare
+  one case with Tersoff (C.tersoff, Tersoff 1989).
+lattice_constant_A: 2.52134        # scripts/05b_elastic_constants.py, 2026-11-28 (a_c = 3.5657 Å; experiment 3.5668)
+units: metal
+atom_style: full                 # molecule ID = layer (unused by REBO; keeps one data-file writer)
+intralayer:
+  pair_style: rebo
+  params_file: params/CH.rebo
+  one_instance_per_layer: false
+  sublayer_elements: []          # labels = chemical symbols (C, H)
+interlayer: null
+references:
+  - "REBO: Brenner et al., J. Phys.: Condens. Matter 14, 783 (2002)"
+  - "LAMMPS pair_style rebo: https://docs.lammps.org/pair_airebo.html"
+validation: {}

@@ -8,6 +8,10 @@ force-field agnostic, and swapping force fields means swapping a YAML file.
 Note: the choice is not physically neutral for this project. The interlayer distance of each
 stacking — i.e. the vertical strain in the relaxed structures — comes straight from the
 interlayer term. Validate with ``scripts/02_forcefield_check.py`` before trusting results.
+
+Task 5 (carbon): the "intralayer" term is REBO with ``one_instance_per_layer: false``, i.e.
+one instance on all atoms. For graphite its 2 Å cutoff keeps it inside the layers and ILP acts
+between them; for diamond it is the whole covalent crystal and ``interlayer`` is None.
 """
 from __future__ import annotations
 
@@ -38,7 +42,7 @@ class ForceField:
     name: str
     description: str
     intralayer: PairTerm
-    interlayer: PairTerm
+    interlayer: PairTerm | None = None        # None → no interlayer term (diamond: one covalent potential)
     lattice_constant_A: float | None = None   # the FF's own equilibrium a (from 02_forcefield_check)
     units: str = "metal"
     atom_style: str = "full"                   # molecule ID = layer (needed by KC/ILP)
@@ -76,7 +80,7 @@ def load_forcefield(name: str) -> ForceField:
 def check_params_files(ff: ForceField) -> None:
     """Raise if a parameter file referenced by the force field is missing (before running LAMMPS)."""
     missing = [term.params_file for term in (ff.intralayer, ff.interlayer)
-               if term.params_file and not ff.params_path(term).is_file()]
+               if term is not None and term.params_file and not ff.params_path(term).is_file()]
     if missing:
         raise FileNotFoundError(
             f"force field '{ff.name}' refers to parameter files that are not in "
@@ -89,8 +93,10 @@ def list_forcefields() -> list[str]:
 
 
 def assign_types(atoms: Atoms, ff: ForceField) -> TypeTable:
-    """One LAMMPS type per (layer, sublayer), so each layer's intralayer instance and the
-    interlayer term can be restricted to the right atoms."""
+    """One LAMMPS type per (layer, sublayer) that occurs, in that order, so each layer's
+    intralayer instance and the interlayer term can be restricted to the right atoms. Labels
+    come from ``sublayer_elements`` when given (MX₂), else from the chemical symbols (carbon,
+    and the H caps of diamond)."""
     layers = np.asarray(atoms.arrays[LAYER])
     sublayers = np.asarray(atoms.arrays[SUBLAYER])
     symbols = atoms.get_chemical_symbols()
@@ -99,8 +105,8 @@ def assign_types(atoms: Atoms, ff: ForceField) -> TypeTable:
     labels: dict[int, tuple[int, int, str]] = {}
     keys: dict[tuple[int, int], int] = {}
     for layer in sorted(set(layers.tolist())):
-        for sublayer in (0, 1, 2):
-            label = elements[sublayer] if len(elements) == 3 else None
+        for sublayer in sorted(set(sublayers[layers == layer].tolist())):
+            label = elements[sublayer] if sublayer < len(elements) else None
             index = int(np.flatnonzero((layers == layer) & (sublayers == sublayer))[0])
             keys[(layer, sublayer)] = len(labels) + 1
             labels[len(labels) + 1] = (int(layer), int(sublayer), label or symbols[index])
@@ -115,19 +121,22 @@ def assign_types(atoms: Atoms, ff: ForceField) -> TypeTable:
 
 
 def pair_commands(ff: ForceField, table: TypeTable) -> list[str]:
-    """``pair_style hybrid/overlay ...`` and all ``pair_coeff`` lines for this structure.
+    """``pair_style`` and all ``pair_coeff`` lines for this structure.
 
     Intralayer: for each layer, map its own types to the element labels and all other types
     to NULL. Interlayer: map every type to its element; LAMMPS KC/ILP use molecule IDs to
-    skip same-layer pairs.
+    skip same-layer pairs. Several sub-styles go into ``hybrid/overlay``; a single one
+    (REBO alone, diamond) is written as a plain pair style, whose pair_coeff must not name it.
     """
     layers = sorted({layer for layer, _, _ in table.labels.values()})
     intra, inter = ff.intralayer, ff.interlayer
 
     instances = len(layers) if intra.one_instance_per_layer else 1
     styles = [f"{intra.pair_style} {intra.pair_style_args}".strip()] * instances
-    styles.append(f"{inter.pair_style} {inter.pair_style_args}".strip())
-    commands = [f"pair_style hybrid/overlay {' '.join(styles)}"]
+    if inter is not None:
+        styles.append(f"{inter.pair_style} {inter.pair_style_args}".strip())
+    hybrid = len(styles) > 1
+    commands = [f"pair_style hybrid/overlay {' '.join(styles)}" if hybrid else f"pair_style {styles[0]}"]
 
     all_types = sorted(table.labels)
     for position, layer in enumerate(layers, start=1):
@@ -139,16 +148,15 @@ def pair_commands(ff: ForceField, table: TypeTable) -> list[str]:
         # than once in the hybrid/overlay; with one layer the index would be read as the
         # parameter file name.
         suffix = f" {position}" if instances > 1 else ""
-        commands.append(
-            f"pair_coeff * * {intra.pair_style}{suffix} "
-            f"{ff.params_path(intra).as_posix()} {' '.join(elements)}"
-        )
+        style = f"{intra.pair_style}{suffix} " if hybrid else ""
+        commands.append(f"pair_coeff * * {style}{ff.params_path(intra).as_posix()} {' '.join(elements)}")
         if not intra.one_instance_per_layer:
             break
 
-    interlayer_elements = [table.labels[number][2] for number in all_types]
-    commands.append(
-        f"pair_coeff * * {inter.pair_style} "
-        f"{ff.params_path(inter).as_posix()} {' '.join(interlayer_elements)}"
-    )
+    if inter is not None:
+        interlayer_elements = [table.labels[number][2] for number in all_types]
+        commands.append(
+            f"pair_coeff * * {inter.pair_style} "
+            f"{ff.params_path(inter).as_posix()} {' '.join(interlayer_elements)}"
+        )
     return commands

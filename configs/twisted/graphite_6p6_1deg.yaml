@@ -1,0 +1,10 @@
+# Task 5: twisted few-layer graphite, two Bernal blocks. parallel and antiparallel are the same
+# structure for graphene (6-fold symmetric), so the series uses parallel only.
+material: graphite
+n_bottom: 6
+n_top: 6
+theta_deg: 1.0
+interface: parallel
+r: 1
+a_from_forcefield: rebo_ilp_graphite
+vacuum_A: 20

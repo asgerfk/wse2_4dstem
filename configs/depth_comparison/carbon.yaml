@@ -1,0 +1,24 @@
+# → wse2_4dstem.analysis.depth_comparison.DepthComparisonConfig (scripts/05c_depth_comparison.py)
+# Paths are relative to the site's data root. Names follow submission/carbon_depth_series.sh;
+# the timestamps are filled in once the runs exist. TODO(5c): fill in after the series.
+samples: 60
+w_floor: 0.01
+prediction: both
+cases:
+  # graphite, Bernal blocks, angle series at 6+6
+  - {label: "graphite 6+6 0.5°", group: graphite, groundtruth: groundtruth/gr_6p6_0p5deg_TODO, elastic: elastic/graphite_TODO}
+  - {label: "graphite 6+6 1°",   group: graphite, groundtruth: groundtruth/gr_6p6_1deg_TODO,   elastic: elastic/graphite_TODO}
+  - {label: "graphite 6+6 2°",   group: graphite, groundtruth: groundtruth/gr_6p6_2deg_TODO,   elastic: elastic/graphite_TODO}
+  - {label: "graphite 6+6 3°",   group: graphite, groundtruth: groundtruth/gr_6p6_3deg_TODO,   elastic: elastic/graphite_TODO}
+  - {label: "graphite 6+6 5°",   group: graphite, groundtruth: groundtruth/gr_6p6_5deg_TODO,   elastic: elastic/graphite_TODO}
+  # diamond (111), 24+24 bilayers, parallel only (perfect-crystal domains)
+  - {label: "diamond 24+24 1°",       group: diamond,      groundtruth: groundtruth/dia_par_24p24_1deg_TODO,  elastic: elastic/diamond_TODO}
+  - {label: "diamond 24+24 2°",       group: diamond,      groundtruth: groundtruth/dia_par_24p24_2deg_TODO,  elastic: elastic/diamond_TODO}
+  - {label: "diamond 24+24 3°",       group: diamond,      groundtruth: groundtruth/dia_par_24p24_3deg_TODO,  elastic: elastic/diamond_TODO}
+  - {label: "diamond 24+24 5°",       group: diamond,      groundtruth: groundtruth/dia_par_24p24_5deg_TODO,  elastic: elastic/diamond_TODO}
+  # WSe2 reference: the existing 6+6 parallel runs behind w1 = 0.49 / 0.27 / 0.17. 1° is
+  # free-standing; 2° and 3° sit on the SiNx wall (in-plane reconstruction within ~2 % of
+  # free-standing at 1+1), unlike the free-standing carbon stacks.
+  - {label: "WSe2 6+6 1°", group: WSe2, groundtruth: groundtruth/par_6p6_1deg_20261116-082522, elastic: elastic/wse2_TODO}
+  - {label: "WSe2 6+6 2°", group: WSe2, groundtruth: groundtruth/par_6p6_2deg_sub0p2_20261121-234916, elastic: elastic/wse2_TODO}
+  - {label: "WSe2 6+6 3°", group: WSe2, groundtruth: groundtruth/par_6p6_3deg_sub0p2_20261121-235111, elastic: elastic/wse2_TODO}

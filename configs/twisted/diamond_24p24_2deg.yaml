@@ -1,0 +1,15 @@
+# Task 5: diamond (111) twist boundary between two 24-bilayer slabs (≈ 49 Å each), outer
+# surfaces H-terminated. parallel ≈ θ (perfect-crystal domains); the series uses only this one
+# (antiparallel ≈ 60° + θ would give Σ3-twin domains).
+# Continuum estimate of the decay length ≈ 0.14·L (≈ 10 Å at 2°, 19 Å at 1°), so 24 bilayers
+# are ≈ 5 decay lengths at 2° but only ≈ 2.5 at 1°: the thickness series at 2° shows how much
+# the free surface matters.
+material: diamond
+n_bottom: 24
+n_top: 24
+theta_deg: 2.0
+interface: parallel
+r: 1
+a_from_forcefield: rebo_diamond
+vacuum_A: 20
+max_atoms: 400000                # 1° at 24+24: 3367 sites × 2 × 48 + 2 × 3367 H ≈ 330k atoms

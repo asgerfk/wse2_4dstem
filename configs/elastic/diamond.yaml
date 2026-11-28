@@ -1,0 +1,5 @@
+# → wse2_4dstem.relax.elastic.ElasticConfig (scripts/05b_elastic_constants.py)
+# Bulk cell = 3 bilayers along [111]; fills lattice_constant_A in rebo_diamond.yaml.
+extends: elastic/graphite.yaml
+material: diamond
+forcefield: rebo_diamond

@@ -1,0 +1,5 @@
+# Task 5: relax a diamond (111) twist boundary. Set the input with --set structure=<02a structure.extxyz>
+# Plain minimisation from the rigid twist; if the dislocation network does not form cleanly
+# at 1°, compare one case with relax/anneal.yaml settings (TODO(5c): decide after the first runs).
+extends: relax/default.yaml
+forcefield: rebo_diamond

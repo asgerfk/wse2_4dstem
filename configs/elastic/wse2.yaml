@@ -1,0 +1,6 @@
+# → wse2_4dstem.relax.elastic.ElasticConfig (scripts/05b_elastic_constants.py)
+# Cross-check: the WSe2 depth profiles (w1 = 0.49 / 0.27 / 0.17 at 1° / 2° / 3°) put the same
+# chain model to a test with data that already exist.
+extends: elastic/graphite.yaml
+material: wse2
+forcefield: swmod_ilp_wse2
