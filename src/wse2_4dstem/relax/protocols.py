@@ -106,7 +106,9 @@ def input_script(protocol: RelaxProtocol, pair_lines: list[str], data_file: str,
         *extra_lines,
         "",
         "neighbor        2.0 bin",
-        "neigh_modify    every 1 delay 0 check yes",
+        # one/page: the 16 Å ILP cutoff reaches ~2700 atoms in thick graphite, above LAMMPS'
+        # default of 2000 neighbours per atom (only allocation sizes; results do not change)
+        "neigh_modify    every 1 delay 0 check yes one 20000 page 400000",
         "thermo          100",
         "thermo_style    custom step temp pe etotal fmax fnorm pxx pyy pxy lx ly xy",
         "thermo_modify   flush yes",                  # log readable while a long job runs
