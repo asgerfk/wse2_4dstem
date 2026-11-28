@@ -1,8 +1,9 @@
 # Production parameters at 200 kV, the voltage of the planned experiment (supervisor, 2026-11-28).
-# TODO(200kV): PROVISIONAL until 01a has run at 200 kV (convergence/wse2_200kV.yaml). Sampling
-# interpolated between the converged 80 kV (0.05 Å) and 300 kV (0.07 Å) values; phonons and
-# slicing converged at both ends, so they are kept.
+# From 01a, run convergence/wse2_200kV (2026-11-28; tolerance 2 % on the {1,0}, {1,1}, {2,0}
+# family-mean Bragg intensities against 0.025 Å):
+#   sampling 0.05 Å: within ~1.2 % (0.07 Å: ~2.2 %, just outside; 80 kV 3.3 %, 300 kV 1.7 %)
+# Phonons and slicing are kept from 80 kV (converged at 80 and 300 kV alike).
 extends: production/wse2_80kV.yaml
 energy_eV: 200000
 potential:
-  sampling_A: 0.06
+  sampling_A: 0.05
