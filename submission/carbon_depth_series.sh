@@ -46,7 +46,7 @@ base_of()  { case "$1" in graphite) echo twisted/graphite_6p6_1deg.yaml ;; diamo
 relax_of() { case "$1" in graphite) echo relax/graphite.yaml ;; diamond) echo relax/diamond.yaml ;; esac; }
 job_size() {  # cores walltime
     case "$1" in
-        gr_6p6_0p5deg) echo "32 24:00" ;;
+        gr_6p6_0p5deg) echo "16 24:00" ;;  # 32 on one host waited >1 h for a free node
         gr_6p6_1deg|gr_4p4_1deg) echo "16 12:00" ;;
         dia_par_24p24_1deg|dia_par_48p48_2deg) echo "16 04:00" ;;
         *) echo "8 04:00" ;;
