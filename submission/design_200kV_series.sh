@@ -32,6 +32,8 @@
 #   TILTS="..."    tilt series, mrad (default "2 5 10")
 #   TILT_ALPHA=..  α of the tilt series (default 2)
 #   DOSES="..."    electrons per probe position (default "1e3 1e4 1e5 1e6")
+#                  ALPHAS, TILTS and DOSES may be set empty to skip that part, e.g. a pilot:
+#                  CASES=par_6p6_2deg_sub0p2 ALPHAS=4 TILTS= bash submission/design_200kV_series.sh scan
 #   APERTURE=n     4c aperture_samples (default 1 = normal incidence). TODO(design200): decide
 #                  from the A series whether α = 3–4 mrad needs n > 1 (at 200 kV a 4 mrad
 #                  aperture changes s_z of {1,1} by 0.0024 1/Å, ×78 Å for 6+6 ≈ 0.19 — not small)
@@ -44,10 +46,10 @@ set -euo pipefail
 SITE=${SITE:-dtu_hpc}
 DRY=${DRY:-0}
 CASES=${CASES:-par_1p1_2deg_sub0p2 par_6p6_2deg_sub0p2}
-ALPHAS=${ALPHAS:-1 2 3 4}
-TILTS=${TILTS:-2 5 10}
+ALPHAS=${ALPHAS-1 2 3 4}
+TILTS=${TILTS-2 5 10}
 TILT_ALPHA=${TILT_ALPHA:-2}
-DOSES=${DOSES:-1e3 1e4 1e5 1e6}
+DOSES=${DOSES-1e3 1e4 1e5 1e6}
 APERTURE=${APERTURE:-1}
 WALL=${WALL:-01:00}
 LIB_WALL=${LIB_WALL:-02:00}
