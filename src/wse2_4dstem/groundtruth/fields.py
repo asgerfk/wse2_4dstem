@@ -211,8 +211,10 @@ def compute_all(atoms: Atoms, cfg: GroundTruthConfig) -> GroundTruthMaps:
             "twisted_interface": twisted_interface if twisted_interface in interfaces else None,
         },
     }
-    # TODO(5c): meta["layer_heights_A"] = mean z of each layer's sublayer-1 atoms (relaxed),
-    # so depth can be given in Å; optional key, older maps lack it (contract §3, no version bump)
+    # mean height of each layer's reference sublattice, so depth can be given in Å (task 5c);
+    # optional key, older maps lack it (contract §3, no version bump)
+    meta["layer_heights_A"] = [float(atoms.get_positions()[_mask(atoms, layer, cfg.sublattice), 2].mean())
+                               for layer in layers]
     maps = GroundTruthMaps(x=grid[0], y=grid[1], fields=fields, units=units, meta=meta)
     maps.meta["summary"]["depth_profile"] = depth_profile(maps)
     return maps

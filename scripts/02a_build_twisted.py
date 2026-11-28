@@ -12,12 +12,13 @@ from __future__ import annotations
 import numpy as np
 
 from wse2_4dstem.cli import default_run_name, load_driver_config, parse_driver_args
+from wse2_4dstem.materials import load_material
 from wse2_4dstem.plotting.figures import structure_topview
 from wse2_4dstem.runs import start_run
 from wse2_4dstem.structures.commensurate import moire_period_A, nearest_commensurate
 from wse2_4dstem.structures.io import write_structure
 from wse2_4dstem.structures.twisted import (TwistedStackConfig, build_twisted_stack,
-                                            measure_interface, measure_twist_deg)
+                                            measure_interface, measure_twist_deg, n_atoms_per_site)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -25,10 +26,11 @@ def main(argv: list[str] | None = None) -> None:
     cfg = load_driver_config(args, TwistedStackConfig)
 
     cell = nearest_commensurate(cfg.theta_deg, cfg.r)
-    n_atoms = 3 * cell.n_sites_per_layer * (cfg.n_bottom + cfg.n_top)
+    material = load_material(cfg.material)
+    n_atoms = n_atoms_per_site(material, cfg.n_bottom + cfg.n_top) * cell.n_sites_per_layer
     print(f"nearest commensurate angle for r={cfg.r}: {cell.theta_deg:.4f}° "
           f"(requested {cfg.theta_deg}°), m={cell.m}, {n_atoms} atoms, "
-          f"moiré period {moire_period_A(cell.theta_deg, 3.282):.1f} Å")
+          f"moiré period {moire_period_A(cell.theta_deg, cfg.a_A or material.a_A):.1f} Å")
 
     run = start_run("twisted", cfg, name=default_run_name(args), site=args.site, dry_run=args.dry_run)
     if args.dry_run:

@@ -52,7 +52,7 @@ Written by `wse2_4dstem.groundtruth.fields.save_maps`.
 | `x`, `y` | 1D grid coordinates (Å) |
 | `field__<name>` | 2D (or stacked 3D: layer/interface × y × x) arrays, e.g. `field__interlayer_spacing` |
 | `units__<name>` | Unit string for each field |
-| `meta` | JSON string: source structure, layers/interfaces covered, grid spacing, in-plane cell (`cell_xy_A`), schema version, and `summary` (incl. `depth_profile`: spreads per layer/interface vs position from the twisted interface). *Planned (task 5):* optional `layer_heights_A`, the mean height of each layer's sublayer-1 atoms |
+| `meta` | JSON string: source structure, layers/interfaces covered, grid spacing, in-plane cell (`cell_xy_A`), schema version, and `summary` (incl. `depth_profile`: spreads per layer/interface vs position from the twisted interface). Since task 5c also `layer_heights_A` (optional; older maps lack it): the mean height of each layer's reference-sublattice atoms, in the order of `layers` |
 
 ## 4. Bragg-interferometry fit (`bragg_fit.npz`) — `bragg_schema_version = 1`
 

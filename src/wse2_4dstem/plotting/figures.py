@@ -337,16 +337,140 @@ def elastic_fits(result, run: "Run") -> None:
     _close(fig, run.path("shear_fits.png"))
 
 
+GROUP_COLOURS = ["#2a78d6", "#eb6834", "#1baf7a"]      # categorical slots 1–3, validated (light surface)
+THETA_STEPS = ["#86b6ef", "#3987e5", "#256abf", "#184f95", "#0d366b"]   # ordinal blue ramp, validated
+
+
+def _thickest_per_angle(cases: list[dict]) -> list[dict]:
+    """One case per (group, θ): the one with the most layers per block (the deepest profile)."""
+    best: dict[tuple[str, float], dict] = {}
+    for case in cases:
+        key = (case["group"], round(case["theta_deg"], 3))
+        if key not in best or case["n_bottom"] > best[key]["n_bottom"]:
+            best[key] = case
+    return sorted(best.values(), key=lambda case: case["theta_deg"])
+
+
 def depth_comparison(summary: dict, run: "Run") -> None:
-    """Task 5c figures from `analysis.depth_comparison.compare`:
+    """Task 5c figures from `analysis.depth_comparison.compare` (bottom block of each case;
+    the blocks of an N+N stack of one material are equal by symmetry):
 
-    depth_profiles.png   w against depth in Å (left) and in moiré periods z/L (right), one
-                         colour per group, lightness by θ; predictions dashed; log y
-    decay_vs_theta.png   one-step and fitted decay length (Å) against θ per group, with the
+    depth_profiles.png   w against depth in Å (top row) and in moiré periods z/L (bottom row),
+                         one column per group, colour by θ (the thickest stack per θ);
+                         measured as markers, prediction (spectral, else first harmonic) dashed
+    decay_vs_theta.png   fitted decay length (Å) against θ per group, with the semi-infinite
                          first-harmonic prediction as a line
-    interface.png        interface rms reconstruction and local-twist spread against θ
-
-    TODO(5c).
+    interface.png        interface rms reconstruction and local-twist spread / θ against θ
     """
-    raise NotImplementedError("TODO(5c): depth_comparison figures")
+    import matplotlib
+    matplotlib.use("Agg")
 
+    from wse2_4dstem.analysis.depth_comparison import chain_decay, moire_wavenumber
+
+    cases = summary["cases"]
+    groups = list(dict.fromkeys(case["group"] for case in cases))
+    colour_of_group = {group: GROUP_COLOURS[index % len(GROUP_COLOURS)] for index, group in enumerate(groups)}
+    thetas = sorted({round(case["theta_deg"], 3) for case in cases})
+    ramp = THETA_STEPS if len(thetas) <= len(THETA_STEPS) else None
+    colour_of_theta = {theta: (ramp[index] if ramp else matplotlib.colormaps["Blues"](0.35 + 0.65 * index / max(len(thetas) - 1, 1)))
+                       for index, theta in enumerate(thetas)}
+
+    # --- depth profiles
+    shown = _thickest_per_angle(cases)
+    fig, axes = figure(width_frac=1.0, aspect=0.62, nrows=2, ncols=len(groups), squeeze=False, sharey=True)
+    for column, group in enumerate(groups):
+        for row, key, label in ((0, "depth_A", "depth (Å)"), (1, "depth_over_L", "depth / moiré period L")):
+            axis = axes[row, column]
+            for case in (c for c in shown if c["group"] == group):
+                block = case["blocks"]["bottom"]
+                colour = colour_of_theta[round(case["theta_deg"], 3)]
+                depth, w = np.asarray(block[key]), np.asarray(block["w"])
+                positive = w > 0
+                axis.plot(depth[positive], w[positive], "o-", color=colour, markersize=3.5, linewidth=1.0,
+                          markeredgecolor="white", markeredgewidth=0.5, label=f"{case['theta_deg']:.2f}°")
+                prediction = block.get("predicted_spectral") or block.get("predicted_first_harmonic")
+                if prediction:
+                    axis.plot(depth, prediction, "--", color=colour, linewidth=1.0)
+            axis.set_yscale("log")
+            axis.set_ylim(1e-3, 1.5)
+            axis.set_xlabel(label)
+            if row == 0:
+                axis.set_title(group)
+            if column == 0:
+                axis.set_ylabel("w")
+        axes[0, column].legend(fontsize=6, title="θ", title_fontsize=6)
+    fig.suptitle("depth below the interface layer: markers relaxed, dashed elastic prediction",
+                 fontsize=7, color="#52514e")
+    _close(fig, run.path("depth_profiles.png"))
+
+    # --- decay length against θ: one-step −d/ln w₁, measured vs the same from the predicted
+    # profile of the actual block (free surface included); line: semi-infinite block
+    from matplotlib.ticker import LogLocator, NullFormatter, ScalarFormatter
+
+    def one_step_A(profile: list[float] | None, block: dict) -> float | None:
+        if not profile or len(profile) < 2 or not 0 < profile[1] < 1:
+            return None
+        return -block["depth_A"][1] / np.log(profile[1])
+
+    fig, axes = figure(width_frac=0.85, aspect=0.55, squeeze=False)
+    axis = axes[0, 0]
+    for group in groups:
+        members = sorted((c for c in _thickest_per_angle(cases) if c["group"] == group), key=lambda c: c["theta_deg"])
+        colour = colour_of_group[group]
+        for key, marker in (("w", "o"), ("predicted", "s")):
+            points = []
+            for case in members:
+                block = case["blocks"]["bottom"]
+                profile = block["w"] if key == "w" else (block["predicted_spectral"] or block["predicted_first_harmonic"])
+                value = one_step_A(profile, block)
+                if value:
+                    points.append((case["theta_deg"], value))
+            if points:
+                axis.plot(*zip(*points), marker, color=colour, markersize=5 if key == "w" else 7,
+                          markerfacecolor=colour if key == "w" else "none", markeredgecolor="white" if key == "w" else colour,
+                          markeredgewidth=0.6 if key == "w" else 1.0, linestyle="none", zorder=3 if key == "w" else 2)
+        elastic = next((c["elastic"] for c in members if c["elastic"]), None)
+        if elastic and members:
+            theta = [c["theta_deg"] for c in members]
+            dense = np.linspace(min(theta) * 0.8, max(theta) * 1.15, 200)
+            a = elastic["a_A"]
+            ratio, spacing = elastic["c66_GPa"] / elastic["c44_GPa"], elastic["d_A"]
+            lengths = [-spacing / np.log(chain_decay(ratio * (moire_wavenumber(t, a) * spacing) ** 2)) for t in dense]
+            axis.plot(dense, lengths, color=colour_of_group[group], linewidth=1.0)
+    axis.set_xscale("log")
+    axis.set_yscale("log")
+    for scale in (axis.xaxis, axis.yaxis):
+        scale.set_major_formatter(ScalarFormatter())
+        scale.set_minor_formatter(NullFormatter())
+    axis.yaxis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
+    axis.set_xticks(thetas)
+    axis.set_xticklabels([f"{theta:g}" for theta in thetas])
+    axis.set_xlabel("twist θ (°)")
+    axis.set_ylabel("one-step decay length −d / ln w₁ (Å)")
+    from matplotlib.lines import Line2D
+    ink = "#52514e"
+    handles = [Line2D([], [], color=colour_of_group[group], linewidth=4, label=group) for group in groups]
+    handles += [Line2D([], [], marker="o", color=ink, linestyle="none", markersize=5, label="relaxed"),
+                Line2D([], [], marker="s", color=ink, markerfacecolor="none", linestyle="none", markersize=7,
+                       label="elastic chain, this block"),
+                Line2D([], [], color=ink, linewidth=1.0, label="elastic chain, semi-infinite")]
+    axis.legend(handles=handles, fontsize=6, loc="center left", bbox_to_anchor=(1.02, 0.5))
+    _close(fig, run.path("decay_vs_theta.png"))
+
+    # --- interface strength against θ
+    fig, axes = figure(width_frac=1.0, aspect=0.42, ncols=2, squeeze=False)
+    for group in groups:
+        members = sorted((c for c in _thickest_per_angle(cases) if c["group"] == group), key=lambda c: c["theta_deg"])
+        theta = np.array([c["theta_deg"] for c in members])
+        rms = [c["blocks"]["bottom"]["interface_rms_A"] for c in members]
+        twist = [(c["blocks"]["bottom"]["interface_twist_std_deg"] or np.nan) / c["theta_deg"] for c in members]
+        style = dict(color=colour_of_group[group], markersize=4.5, linewidth=1.0, markeredgecolor="white",
+                     markeredgewidth=0.6, label=group)
+        axes[0, 0].plot(theta, rms, "o-", **style)
+        axes[0, 1].plot(theta, twist, "o-", **style)
+    axes[0, 0].set_ylabel("interface rms reconstruction (Å)")
+    axes[0, 1].set_ylabel("interface local-twist spread / θ")
+    for axis in axes[0]:
+        axis.set_xlabel("twist θ (°)")
+        axis.legend(fontsize=6)
+    _close(fig, run.path("interface.png"))

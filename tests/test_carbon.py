@@ -1,6 +1,6 @@
 """Task 5 (side project): twisted graphite and diamond (111) twist boundaries.
 
-Every test states what it pins; those of step 5c (not implemented yet) are skipped.
+Every test states what it pins.
 Each one checks against an independent result (ideal-crystal geometry, an analytic limit, or
 two routes to the same number), not against a re-run of the code.
 """
@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 from ase.neighborlist import neighbor_list
 
-SKELETON = "skeleton, not implemented yet"
 
 
 # --- 5a: materials and builder -----------------------------------------------------------
@@ -290,24 +289,117 @@ def test_diamond_111_shears_match_cubic_constants(tmp_path):
 
 # --- 5c: depth comparison ----------------------------------------------------------------
 
+def _hex_cell(side: float) -> np.ndarray:
+    return np.array([[side, 0.0], [side / 2, side * np.sqrt(3) / 2]])
+
+
+def _star_field(xy: np.ndarray, cell: np.ndarray, order: int = 1) -> np.ndarray:
+    """Divergence-free in-plane field Σ_G ẑ×Ĝ sin(G·r) over the `order`-th star of the
+    hexagonal cell's reciprocal lattice (order 1: |G| = 4π/(√3 T); order 2: √3 times that)."""
+    reciprocal = 2 * np.pi * np.linalg.inv(cell).T
+    star = {1: [(1, 0), (0, 1), (1, 1)], 2: [(1, -1), (2, 1), (1, 2)]}[order]   # b1, b2 are 120° apart
+    u = np.zeros(xy.shape[:-1] + (2,))
+    for m1, m2 in star:
+        g = m1 * reciprocal[0] + m2 * reciprocal[1]
+        direction = np.array([-g[1], g[0]]) / np.linalg.norm(g)
+        u += np.sin(xy @ g)[..., None] * direction
+    return u
+
+
 def test_chain_decay_limits():
-    """λ + 1/λ − 2 = X holds; X → 0 gives λ → exp(−√X); X = 2 gives λ = 2 − √3."""
-    pytest.skip(f"TODO(5c): {SKELETON}")
+    """λ + 1/λ − 2 = X holds; X = 2 gives λ = 2 − √3; X → 0 gives λ → exp(−√X); X = 0 gives 1."""
+    from wse2_4dstem.analysis.depth_comparison import chain_decay
+
+    for x in (1e-6, 0.53, 2.0, 40.0, 1e4):
+        lam = chain_decay(x)
+        assert 0 < lam < 1 and lam + 1 / lam - 2 == pytest.approx(x, rel=1e-9)
+    assert chain_decay(2.0) == pytest.approx(2 - np.sqrt(3), rel=1e-12)
+    assert chain_decay(1e-8) == pytest.approx(np.exp(-1e-4), rel=1e-9)
+    assert chain_decay(0.0) == 1.0
 
 
-def test_chain_profile_against_closed_form():
-    """Free-surface chain: w_j = cosh((n − ½ − j)·k) / cosh((n − ½)·k) with
-    cosh k = 1 + X/2 (closed form of the tridiagonal system); n → ∞ gives λ^j."""
-    pytest.skip(f"TODO(5c): {SKELETON}")
+@pytest.mark.parametrize("x, n", [(0.01, 6), (0.53, 6), (4.0, 24), (1e3, 48), (0.3, 1), (2.0, 2)])
+def test_chain_profile_against_direct_solve(x, n):
+    """Two routes: the closed form of `chain_profile` and a direct solve of the n-layer system
+    (u_0 = 1; u_{j+1} + u_{j−1} − (2 + X) u_j = 0; free end u_{n−2} − (1 + X) u_{n−1} = 0).
+    A long block tends to λ^j."""
+    from wse2_4dstem.analysis.depth_comparison import chain_decay, chain_profile
+
+    w = chain_profile(x, n)
+    if n == 1:
+        assert w.tolist() == [1.0]
+        return
+    matrix, rhs = np.zeros((n, n)), np.zeros(n)
+    matrix[0, 0], rhs[0] = 1.0, 1.0
+    for j in range(1, n - 1):
+        matrix[j, j - 1], matrix[j, j], matrix[j, j + 1] = 1.0, -(2.0 + x), 1.0
+    matrix[n - 1, n - 2], matrix[n - 1, n - 1] = 1.0, -(1.0 + x)
+    assert np.allclose(w, np.linalg.solve(matrix, rhs), rtol=1e-9, atol=1e-300)
+    long = chain_profile(x, 400)[:5]
+    assert np.allclose(long, chain_decay(x) ** np.arange(5), rtol=1e-9)
 
 
-def test_interface_spectrum_of_single_harmonic():
-    """A field made of the first moiré star only puts all its weight at 4π/(√3 L); adding a
-    second-star component with a known amplitude gives the known share."""
-    pytest.skip(f"TODO(5c): {SKELETON}")
+def test_field_spectrum_of_known_harmonics():
+    """A first-star field puts all its weight at 4π/(√3 T); adding a second-star field with
+    half the amplitude gives shares 4/5 and 1/5 at |G| and √3·|G|."""
+    from wse2_4dstem.analysis.depth_comparison import field_spectrum
+
+    side, samples = 40.0, 36
+    cell = _hex_cell(side)
+    steps = (np.arange(samples) + 0.5) / samples
+    xy = np.stack(np.meshgrid(steps, steps, indexing="ij"), axis=-1) @ cell
+    first = 4 * np.pi / (np.sqrt(3) * side)
+
+    magnitude, share = field_spectrum(_star_field(xy, cell), cell)
+    assert share.sum() == pytest.approx(1.0) and np.allclose(magnitude, first)
+    magnitude, share = field_spectrum(_star_field(xy, cell) + 0.5 * _star_field(xy, cell, 2), cell)
+    assert share[np.isclose(magnitude, first)].sum() == pytest.approx(0.8)
+    assert share[np.isclose(magnitude, np.sqrt(3) * first)].sum() == pytest.approx(0.2)
 
 
-def test_measure_case_recovers_synthetic_profile():
-    """Synthetic 2c maps with u_j = λ^j·u_0 per block: w, one-step and fitted decay length
-    (layers and Å) come back; a top block with a different λ is kept apart."""
-    pytest.skip(f"TODO(5c): {SKELETON}")
+def test_measure_case_recovers_synthetic_profile(tmp_path):
+    """Synthetic 2c maps (first-star field, u_j = λ^j·u_0 below the interface and μ^j above,
+    layer heights 3 Å apart): w, the one-step and fitted decay lengths (layers and Å) and the
+    depth in moiré periods come back for each block separately. For a pure first-star field
+    the spectral prediction equals the first-harmonic one, which equals chain_profile."""
+    import json
+
+    from wse2_4dstem.analysis.depth_comparison import (DepthCase, DepthComparisonConfig, chain_profile,
+                                                       measure_case, moire_wavenumber)
+    from wse2_4dstem.groundtruth.fields import GroundTruthMaps, save_maps
+
+    a, theta, n = 2.5, 3.0, 5
+    period = a / (2 * np.sin(np.radians(theta) / 2))
+    cell = _hex_cell(period)
+    x = np.arange(0.0, 1.5 * period + 1.0, 1.0)
+    y = np.arange(0.0, period * np.sqrt(3) / 2 + 1.0, 1.0)
+    xy = np.stack(np.meshgrid(x, y, indexing="xy"), axis=-1)
+    u0 = 0.2 * _star_field(xy, cell)
+    lam, mu = 0.4, 0.25
+    layers = list(range(2 * n))
+    scale = [lam ** (n - 1 - layer) if layer < n else -(mu ** (layer - n)) for layer in layers]
+    displacement = np.stack([np.concatenate([np.moveaxis(s * u0, -1, 0), np.zeros((1, *u0.shape[:2]))])
+                             for s in scale])
+    meta = {"layers": layers, "cell_xy_A": cell.tolist(), "layer_heights_A": [3.0 * layer for layer in layers],
+            "structure_info": {"material": "graphite", "theta_actual": theta, "a_used": a, "n_bottom": n,
+                               "n_top": n, "interface": "parallel", "moire_period_A": period},
+            "summary": {}}
+    save_maps(GroundTruthMaps(x=x, y=y, fields={"displacement": displacement}, units={}, meta=meta),
+              tmp_path / "gt" / "groundtruth.npz")
+    (tmp_path / "el").mkdir()
+    elastic = {"c66_GPa": 270.0, "c44_GPa": 2.9, "d_A": 3.0, "a_A": a}
+    (tmp_path / "el" / "summary.json").write_text(json.dumps(elastic))
+
+    case = measure_case(DepthCase(label="synthetic", groundtruth="gt", elastic="el"),
+                        DepthComparisonConfig(samples=48, w_floor=1e-3), tmp_path)
+    for name, ratio in (("bottom", lam), ("top", mu)):
+        block = case["blocks"][name]
+        assert np.allclose(block["w"], ratio ** np.arange(n), atol=1e-6)
+        assert block["decay_one_step_layers"] == pytest.approx(-1 / np.log(ratio), rel=1e-4)
+        assert block["decay_fit_layers"] == pytest.approx(-1 / np.log(ratio), rel=1e-4)
+        assert block["decay_fit_A"] == pytest.approx(-3.0 / np.log(ratio), rel=1e-4)
+        assert np.allclose(block["depth_over_L"], 3.0 * np.arange(n) / period)
+        x_first = elastic["c66_GPa"] / elastic["c44_GPa"] * (moire_wavenumber(theta, a) * 3.0) ** 2
+        assert np.allclose(block["predicted_first_harmonic"], chain_profile(x_first, n), rtol=1e-9)
+        assert np.allclose(block["predicted_spectral"], block["predicted_first_harmonic"], rtol=1e-3, atol=1e-6)
+    assert case["depth_source"] == "layer_heights_A" and case["theta_deg"] == theta

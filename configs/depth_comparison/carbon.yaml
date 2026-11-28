@@ -1,6 +1,7 @@
 # → wse2_4dstem.analysis.depth_comparison.DepthComparisonConfig (scripts/05c_depth_comparison.py)
-# Paths are relative to the site's data root. Names follow submission/carbon_depth_series.sh;
-# the timestamps are filled in once the runs exist. TODO(5c): fill in after the series.
+# Names follow submission/carbon_depth_series.sh. The carbon timestamps (and the elastic
+# runs, made on the laptop so far) are filled in once the runs are on the cluster.
+results: null            # case paths relative to the site's data root
 samples: 60
 w_floor: 0.01
 prediction: both
