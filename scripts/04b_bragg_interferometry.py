@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> None:
         origin = fit["origin"]
         print(f"[4b] free origin U₀ = ({origin['origin_A'][0]:+.3f}, {origin['origin_A'][1]:+.3f}) Å, residual "
               f"{origin['residual_rms']:.3f} (U₀ = 0: {origin['residual_rms_fixed']:.3f}), runner-up "
-              f"ratio {origin['runner_up_ratio']:.2f}, {origin['n_fits']} fits; judge the aligned errors")
+              f"ratio {origin['runner_up_ratio']:.2f}, {origin['n_fits']} fits (a wrong tilt adds a constant to d)")
     for name, numbers in summary.get("comparison", {}).items():
         ratio = numbers["error_over_reconstruction"]
         print(f"[4b] vs 2c {name}: |U − U_2c| rms {numbers['rms_A']:.3f} Å "

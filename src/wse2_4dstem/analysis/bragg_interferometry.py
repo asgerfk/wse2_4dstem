@@ -38,16 +38,29 @@ Gauge: with free B_g, C_g a constant shift U → U + U₀ and the sign U → −
 change no g_t·U by more than an integer). `align_to_reference` fits those away before comparing;
 for measured data the rigid-twist start fixes the sign and the AA sites fix the shift.
 
-Free origin (`origin.mode: search`, depth libraries only). A depth library fixes the rigid registry V = R⁻¹U_rigid(r) of the blocks and fits only the
-reconstruction d. So d has to absorb an unknown origin of the scan (measured data) or much of
-the effect of an unknown specimen tilt: for 6+6 at 200 kV without SiNx, the aligned
-error/reconstruction was 0.26 untilted and 0.56 at 2 mrad tilt with the untilted library
-(2026-11-29; 0.28 with a free origin). `search_origin` adds one constant U₀ to the rigid
-registry, U_rigid(r) + U₀, and picks it by the fit residual alone. U₀ moves whole blocks while
+Free origin (`origin.mode: search`, depth libraries only). A depth library fixes the rigid
+registry V = R⁻¹U_rigid(r) of the blocks and fits only the reconstruction d. So d has to
+absorb an unknown origin of the scan (measured data) or much of the effect of an unknown
+specimen tilt: for 6+6 at 200 kV without SiNx, the aligned error/reconstruction was 0.26
+untilted and 0.56 at 2 mrad tilt with the untilted library (2026-11-29; 0.28 with a free
+origin). `search_origin` adds one constant U₀ to the rigid registry, U_rigid(r) + U₀, and
+picks it by the fit residual alone. U₀ moves whole blocks while
 d fades with depth, so the two can be told apart only if some layer's weight differs from 1
 (never in 1+1).
-Tilt and origin are nearly interchangeable (~0.05–0.06 Å of U₀ per mrad for 6+6 at 2°). So with
-a free origin, judge the reconstruction map, not the absolute registry, unless the tilt is known.
+
+What U₀ means (stored 6+6 scans at 2° and 200 kV, untilted library, 2026-11-29). A moved origin
+goes almost entirely into U₀ (two SiNx scans, 1e4 e at α = 1 and 1e3 e at α = 2 mrad: the mean of
+d was 0.02–0.03 Å). A wrong tilt (α = 2 mrad, noise-free) also changes U₀, by ~0.05–0.06 Å per
+mrad, but the mean of d cancels most of that, so the mean registry at the interface,
+U = U_rigid + U₀ + d, stays near 2c: 0.02–0.04 Å off at 2 and 5 mrad (0.02 Å untilted) and
+0.08 Å at 10 mrad. The likely reason: a shear moves the block centres by 39.7 Å·tilt but the
+interface layers by only 6.78 Å·tilt (U₀ is 1.2–1.5 times the former, unexplained). So:
+  - the absolute error tests the interface registry. The aligned error (constant shift
+    removed) tests the reconstruction map;
+  - with a wrong tilt, d = U − U_rigid − U₀ is the reconstruction plus a false constant. Remove
+    its mean before reading it as reconstruction;
+  - a mean of d clearly above the untilted level (0.02–0.03 Å) may be a sign of tilt. This is
+    uncalibrated, and the depth profile came from the same relaxation (best case).
 
 Frames: g, scan positions and the fitted U live in the 4a frame; `to_structure` (the same linear
 map as `moire.to_structure_frame`: mirror y if flipped, then rotate) takes points and vectors to
@@ -1014,8 +1027,10 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
             # the model's own residual at the reference and at the rigid twist (A, s refitted only):
             # library models take structure-frame U as is; harmonic ones the reference in the fit's
             # gauge (s·U + U₀ ≈ reference → U ≈ s·(reference − U₀)), in the 4a frame
-            # (with a free origin at + U₀, which the model's V contains: without it d would
-            # get a spurious −U₀)
+            # (with a free origin at + U₀, which the model's V contains: for a moved origin, d
+            # would otherwise get a spurious −U₀. For a wrong tilt, the mean of d really does
+            # cancel most of U₀, so these residuals are too high: stored 6+6 scans at 2–10 mrad gave
+            # 0.084–0.259 at reference + U₀ and 0.066–0.187 at the reference itself)
             if cfg.model == "library":
                 offset = origin[:, None, None]
                 at_reference, at_rigid = reference + offset, rigid_structure + offset

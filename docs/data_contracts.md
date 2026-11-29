@@ -89,12 +89,15 @@ model's residual at that U with only the per-disk linear parameters refitted.
 With `origin.mode: search` (only for depth libraries whose weights fade) the file also holds
 `origin_A`, (2,) Å, structure frame: the constant U₀ added to the rigid registry, chosen by the
 fit residual alone. `u` and `u_structure` include U₀ (`u` after the usual frame change),
-`u_rigid_structure` does not, so in the structure frame the reconstruction is
-d = U − U_rigid − U₀. `meta` gets `fit.origin`: U₀, the residuals at U₀ and at U₀ = 0,
-`runner_up_ratio` (lowest over second-lowest residual of the full fits at the starts, near 1 =
-ambiguous) and the number of fits. The absolute comparison includes U₀, and the two
-`residual_at_*` values are taken at that U + U₀. Files with a fixed origin do not change, so
-the schema version stays 1.
+`u_rigid_structure` does not, so in the structure frame d = U − U_rigid − U₀. If only the origin
+is unknown, d is the reconstruction. If the tilt differs from the library's, d also has a
+constant part that cancels most of U₀, so remove its mean. `meta` gets `fit.origin`: U₀, the
+residuals at U₀ and at U₀ = 0, `runner_up_ratio` (lowest over second-lowest residual of the full
+fits at the starts, near 1 = ambiguous) and the number of fits. The absolute comparison uses the
+full U (with U₀ and d) and tests the interface registry; the aligned one removes a constant
+shift and tests the reconstruction map. The two `residual_at_*` values are taken at the
+reference or rigid U + U₀. That is right for a moved origin, but too high if the tilt differs
+from the library's. Files with a fixed origin do not change, so the schema version stays 1.
 
 ## 5. Bragg-beam library (`library.npz`) — `library_schema_version = 2`
 
