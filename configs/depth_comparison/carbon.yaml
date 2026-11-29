@@ -15,8 +15,11 @@ cases:
   - {label: "graphite 6+6 2°",   group: graphite, groundtruth: groundtruth/gr_6p6_2deg_20261129-100410,   elastic: ../wse2_4dstem/data/elastic/graphite_20261129-124343}
   - {label: "graphite 6+6 3°",   group: graphite, groundtruth: groundtruth/gr_6p6_3deg_20261129-004354,   elastic: ../wse2_4dstem/data/elastic/graphite_20261129-124343}
   - {label: "graphite 6+6 5°",   group: graphite, groundtruth: groundtruth/gr_6p6_5deg_20261129-004408,   elastic: ../wse2_4dstem/data/elastic/graphite_20261129-124343}
-  # diamond (111), 24+24 bilayers, parallel only (perfect-crystal domains)
+  # diamond (111), 24+24 bilayers, parallel only (perfect-crystal domains), and 48+48 at 1°, where
+  # 24+24 is too thin. The 48+48 CG step ended at fnorm 2.4e-4 (line search), but FIRE met 1e-4
+  # and w is the same after both
   - {label: "diamond 24+24 1°",       group: diamond,      groundtruth: groundtruth/dia_par_24p24_1deg_20261129-004423,  elastic: elastic/diamond_20261128-115803}
+  - {label: "diamond 48+48 1°",       group: diamond,      groundtruth: groundtruth/dia_par_48p48_1deg_20261129-173913,  elastic: elastic/diamond_20261128-115803}
   - {label: "diamond 24+24 2°",       group: diamond,      groundtruth: groundtruth/dia_par_24p24_2deg_20261129-004629,  elastic: elastic/diamond_20261128-115803}
   - {label: "diamond 24+24 3°",       group: diamond,      groundtruth: groundtruth/dia_par_24p24_3deg_20261129-004703,  elastic: elastic/diamond_20261128-115803}
   - {label: "diamond 24+24 5°",       group: diamond,      groundtruth: groundtruth/dia_par_24p24_5deg_20261129-004727,  elastic: elastic/diamond_20261128-115803}
