@@ -1,0 +1,11 @@
+# → wse2_4dstem.relax.bending.BendingConfig (scripts/05f_bending_rigidity.py)
+# Bending rigidity D of one graphene layer (REBO only) for the z prediction (task 5f). Takes
+# about 20 s on the laptop.
+material: graphite
+forcefield: rebo_ilp_graphite
+wavelengths_A: [25.0, 50.0, 75.0, 100.0]          # the moiré wavelength √3·L/2 is 24 Å at 5° and 124 Å at 1°
+amplitudes_A: [0.04, 0.08, 0.12, 0.16, 0.2]
+repeat_across: 3
+vacuum_A: 30.0
+ftol_eV_per_A: 1.0e-9
+n_procs: null

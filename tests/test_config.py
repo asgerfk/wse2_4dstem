@@ -6,10 +6,13 @@ from dataclasses import dataclass, field
 import pytest
 import yaml
 
+from wse2_4dstem.analysis.depth_comparison import DepthComparisonConfig
 from wse2_4dstem.cli import apply_overrides
 from wse2_4dstem.config import CONFIG_DIR, deep_merge, from_dict, load_yaml
 from wse2_4dstem.groundtruth.fields import GroundTruthConfig
 from wse2_4dstem.materials import Material, list_materials, load_material
+from wse2_4dstem.relax.bending import BendingConfig
+from wse2_4dstem.relax.elastic import ElasticConfig
 from wse2_4dstem.relax.forcefields import ForceField
 from wse2_4dstem.relax.lammps import RelaxConfig
 from wse2_4dstem.relax.validation import ForceFieldCheckConfig
@@ -29,6 +32,9 @@ GROUP_CLASSES = {
     "groundtruth": GroundTruthConfig,
     "forcefield_check": ForceFieldCheckConfig,
     "tilt": TiltSeriesConfig,
+    "elastic": ElasticConfig,
+    "bending": BendingConfig,
+    "depth_comparison": DepthComparisonConfig,
 }
 
 

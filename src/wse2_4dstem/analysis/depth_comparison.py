@@ -40,6 +40,15 @@ class DepthCase:
     groundtruth: str                   # 2c run directory or its groundtruth.npz
     elastic: str | None = None         # 5b run directory or its summary.json; None → no prediction
     group: str = ""                    # curves with the same group share a colour (e.g. "diamond")
+    substrate_block: Literal["bottom", "top"] | None = None   # task 5e: block held by the SiNx wall (2c doesn't record
+                                       # it); its z displacement is measured but not predicted
+    bending: str | None = None         # task 5f: 5f run directory or its summary.json; adds a second z prediction
+                                       # with the layers' bending rigidity. None → only the one without
+
+    def __post_init__(self) -> None:
+        if self.substrate_block not in (None, "bottom", "top"):
+            raise ValueError(f"case '{self.label}': substrate_block must be bottom, top or null, "
+                             f"got {self.substrate_block!r}")
 
 
 @dataclass
@@ -52,12 +61,20 @@ class DepthComparisonConfig:
     prediction: Literal["first_harmonic", "spectral", "both"] = "both"
     anisotropic: bool = False          # task 5d: also predict with the full stiffness (C14) → "predicted_anisotropic";
                                        # every case then needs a 5b run with full_stiffness: true
+    vertical: bool = False             # task 5e: also the z displacement → "vertical" per block
+    vertical_reference: int = 1        # layer (0 = interface) that w_z is relative to and the z prediction starts from;
+                                       # 1, because layer 0 has a local corrugation that does not reach deeper
+    slope_order: int = 8               # harmonics |m1|, |m2| ≤ this in the rms slope
 
     def __post_init__(self) -> None:
         self.cases = [case if isinstance(case, DepthCase) else from_dict(DepthCase, case, where=f"cases[{index}].")
                       for index, case in enumerate(self.cases)]
         if self.prediction not in ("first_harmonic", "spectral", "both"):
             raise ValueError(f"prediction must be first_harmonic, spectral or both, got {self.prediction!r}")
+        if self.vertical_reference < 0:
+            raise ValueError(f"vertical_reference must be ≥ 0 (0 = interface layer), got {self.vertical_reference}")
+        if self.slope_order < 1:
+            raise ValueError(f"slope_order must be ≥ 1, got {self.slope_order}")
 
 
 # --- the chain model ---------------------------------------------------------------------
@@ -168,6 +185,23 @@ def _scaled(value: float | None, factor: float) -> float | None:
     return None if value is None else value * factor
 
 
+def _bending_rigidity(case: DepthCase, cfg: DepthComparisonConfig, material: str,
+                      elastic: dict[str, Any] | None, base: Path) -> float:
+    """D (eV) of the case's 5f run, after checking that it can be used: see `measure_case`."""
+    where = f"case '{case.label}': bending"
+    if not cfg.vertical:
+        raise ValueError(f"{where} only affects the z prediction, so it needs vertical: true")
+    if elastic is None or not elastic.get("stiffness_GPa"):
+        raise ValueError(f"{where} needs an elastic run with stiffness_GPa (5b, full_stiffness: true)")
+    result = json.loads(_resolve(case.bending, base, "summary.json").read_text(encoding="utf-8"))
+    if result["material"] != material:
+        raise ValueError(f"{where} run is for material '{result['material']}', but the structure is '{material}'")
+    for key in ("material", "forcefield"):
+        if result[key] != elastic.get(key):
+            raise ValueError(f"{where} run has {key} '{result[key]}', but the elastic run has '{elastic.get(key)}'")
+    return float(result["d_eV"])
+
+
 def measure_case(case: DepthCase, cfg: DepthComparisonConfig, base: Path) -> dict[str, Any]:
     """One case → {"label", "group", "material", "theta_deg", "moire_period_A", "n_bottom",
     "n_top", "interface", "depth_source", "elastic", "blocks": {"bottom"|"top": {"w",
@@ -177,9 +211,23 @@ def measure_case(case: DepthCase, cfg: DepthComparisonConfig, base: Path) -> dic
     ``cfg.anisotropic`` each block also has "predicted_anisotropic" (full stiffness with C14,
     `anisotropic_depth`), and the case needs a 5b run with ``stiffness_GPa``.
 
+    With ``cfg.vertical`` (task 5e) each block also has "vertical": the dict of
+    `vertical_depth.measure_vertical` plus "predicted_w_z" and "predicted_rms_A" from
+    `predict_vertical`, and the case has "substrate_block". Both predictions are None for the
+    ``substrate_block`` and without ``stiffness_GPa``; the measured part needs no elastic run.
+    A block without layer ``cfg.vertical_reference`` raises.
+
+    For a case with ``bending`` (task 5f), "vertical" also has "predicted_w_z_bending" and "predicted_rms_A_bending" (`predict_vertical` with the 5f run's
+    ``d_eV``; None wherever the others are None) and the case has "bending_eV". The predictions
+    without bending and the in-plane ones (which bending changes by at most 1e-4) stay as they
+    are, and cases without ``bending`` get no new key. Raises if the 5f run's material or force
+    field differs from the 5b run's, or if ``bending`` is set without ``elastic``, without
+    ``stiffness_GPa`` or without ``cfg.vertical`` (it would be silently ignored).
+
     Depth in Å from 2c's ``layer_heights_A`` when present; otherwise j × the elastic d (if
     given) or the material's d_interlayer_A, recorded in ``depth_source``."""
     from wse2_4dstem.analysis import anisotropic_depth as ad
+    from wse2_4dstem.analysis import vertical_depth as vd
     from wse2_4dstem.analysis.bragg_library import depth_weights_from_groundtruth
     from wse2_4dstem.groundtruth.fields import load_maps
     from wse2_4dstem.materials import load_material
@@ -201,6 +249,12 @@ def measure_case(case: DepthCase, cfg: DepthComparisonConfig, base: Path) -> dic
         if elastic is None:
             raise ValueError(f"case '{case.label}': anisotropic: true needs an elastic run (5b, full_stiffness: true)")
         stiffness = ad.TrigonalStiffness.from_summary(elastic)
+    vertical_stiffness = None
+    if cfg.vertical and elastic is not None and elastic.get("stiffness_GPa"):
+        vertical_stiffness = ad.TrigonalStiffness.from_summary(elastic)
+    bending_eV = None
+    if case.bending is not None:
+        bending_eV = _bending_rigidity(case, cfg, material, elastic, base)
 
     heights = maps.meta.get("layer_heights_A")
     layers = list(maps.meta["layers"])
@@ -252,13 +306,31 @@ def measure_case(case: DepthCase, cfg: DepthComparisonConfig, base: Path) -> dic
             block["predicted_anisotropic"] = ad.predicted_profile(
                 stiffness, *ad.interface_harmonics(maps, order[0], cfg.samples), float(elastic["d_A"]),
                 len(order), *ad.block_frame(info, name), name).tolist()
+        if cfg.vertical:
+            if len(order) <= cfg.vertical_reference:
+                raise ValueError(f"case '{case.label}': the {name} block has {len(order)} layer(s), too few for "
+                                 f"vertical_reference: {cfg.vertical_reference}")
+            vertical = {**vd.measure_vertical(maps, order, cfg.samples, cfg.vertical_reference, cfg.slope_order),
+                        "predicted_w_z": None, "predicted_rms_A": None}
+            rigidities = {"": 0.0} if bending_eV is None else {"": 0.0, "_bending": bending_eV}
+            for suffix, rigidity in rigidities.items():
+                predicted = {"predicted_w_z": None, "predicted_rms_A": None}
+                if vertical_stiffness is not None and name != case.substrate_block:
+                    predicted = vd.predict_vertical(vertical_stiffness, maps, name, order, cfg.samples,
+                                                    cfg.vertical_reference, float(elastic["d_A"]), rigidity)
+                vertical.update({key + suffix: values for key, values in predicted.items()})
+            block["vertical"] = vertical
         blocks[name] = block
 
+    extra: dict[str, Any] = {"substrate_block": case.substrate_block} if cfg.vertical else {}
+    if bending_eV is not None:
+        extra["bending_eV"] = bending_eV
     return {"label": case.label, "group": case.group or material, "material": material,
             "theta_deg": theta, "moire_period_A": period, "n_bottom": n_bottom, "n_top": n_top,
             "interface": info.get("interface"), "depth_source": depth_source,
             "groundtruth": str(case.groundtruth), "blocks": blocks,
-            "elastic": None if elastic is None else {key: elastic[key] for key in ("c66_GPa", "c44_GPa", "d_A", "a_A")}}
+            "elastic": None if elastic is None else {key: elastic[key] for key in ("c66_GPa", "c44_GPa", "d_A", "a_A")},
+            **extra}
 
 
 def compare(cfg: DepthComparisonConfig, base: Path) -> dict[str, Any]:

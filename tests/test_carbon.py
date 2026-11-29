@@ -763,6 +763,658 @@ def test_measure_case_adds_the_anisotropic_prediction(tmp_path):
         measure(True, None)
 
 
+# --- 5e: z displacement against depth ----------------------------------------------------
+
+FIRST_STAR = {(1, 0): np.array([0.02j, 0.10, 0.02]), (0, 1): np.array([-0.09, 0.03j, 0.015j]),
+              (1, 1): np.array([0.05, -0.06 + 0.02j, -0.02])}
+
+
+def _synthetic_stack(stiffness, n: int, d: float, material: str = "diamond", theta: float = 5.0,
+                     extra: dict | None = None, bending_eV: float = 0.0):
+    """2c maps of an n+n stack whose layers come from `slab_displacements`, both blocks started
+    from FIRST_STAR; `extra` ({(m1, m2): amplitude}) is added to both interface layers only."""
+    from wse2_4dstem.analysis.anisotropic_depth import block_tensor, slab_displacements
+
+    a = 2.52
+    period = a / (2 * np.sin(np.radians(theta) / 2))
+    cell = _hex_cell(period)
+    reciprocal = 2 * np.pi * np.linalg.inv(cell).T
+    info = {"material": material, "theta_actual": theta, "a_used": a, "n_bottom": n, "n_top": n,
+            "interface": "parallel", "moire_period_A": period}
+    layers = {layer: {} for layer in range(2 * n)}
+    for block, order in (("bottom", range(n - 1, -1, -1)), ("top", range(n, 2 * n))):
+        tensor = block_tensor(stiffness, info, block)
+        for m, amplitude in FIRST_STAR.items():
+            u = slab_displacements(tensor, np.array(m) @ reciprocal, amplitude, d, n, block, bending_eV)
+            for j, layer in enumerate(order):
+                layers[layer][m] = u[j]
+        layers[order[0]].update(extra or {})
+    return _synthetic_maps(cell, layers, 0.1, layer_heights_A=[d * layer for layer in layers],
+                           structure_info=info, summary={})
+
+
+def _hexagonal_example():
+    """Graphite-like constants (GPa), C14 = 0."""
+    from wse2_4dstem.analysis.anisotropic_depth import TrigonalStiffness
+
+    return TrigonalStiffness(c11=882.0, c13=1.0, c14=0.0, c33=33.2, c44=3.12, c66=273.5)
+
+
+@pytest.mark.parametrize("reference", [0, 1, 2])
+def test_measure_vertical_recovers_a_known_field(reference):
+    """A synthetic 2c map with z_j = s_j·z_0 (one harmonic of known amplitude and q, a different
+    uniform shift per layer, and an unrelated in-plane field): w_z = s_j/s_reference,
+    explained_z = 1, rms_A and peak_to_peak_A are the analytic values, slope_rms_mrad =
+    1e3·q·rms_A, and inplane_rms_A is that of the in-plane field. All within the interpolation
+    error. The shifts and the in-plane field do not change the z results."""
+    from wse2_4dstem.analysis.vertical_depth import measure_vertical
+
+    cell = np.array([[40.0, 3.0], [-12.0, 37.0]])
+    scale = np.array([0.7, 1.0, 0.6, -0.2])                          # j = layers from the interface
+    order = [3, 2, 1, 0]
+    amplitude, inplane = 0.012 * np.exp(0.7j), np.array([0.05, 0.03j, 0.0])
+    z_only, flat = ({layer: {(1, 0): np.array([0, 0, s * amplitude]), (0, 2): extra} for layer, s in zip(order, scale)}
+                    for extra in (inplane, np.zeros(3)))
+    maps = _synthetic_maps(cell, dict(sorted(z_only.items())), 0.2)
+    plain = _synthetic_maps(cell, dict(sorted(flat.items())), 0.2)
+    maps.fields["displacement"] += np.array([[0.3, -0.2, 1.0 + layer] for layer in range(4)])[:, :, None, None]
+
+    result = measure_vertical(maps, order, 60, reference, slope_order=8)
+    q = np.linalg.norm(2 * np.pi * np.linalg.inv(cell).T[0])
+    rms = np.sqrt(2) * abs(amplitude) * np.abs(scale)
+    assert result["reference_layer"] == reference
+    assert result["w_z"] == pytest.approx(scale / scale[reference], rel=1e-9)
+    assert result["explained_z"] == pytest.approx(np.ones(4), abs=1e-9)
+    assert result["rms_A"] == pytest.approx(rms, rel=2e-3)
+    assert result["peak_to_peak_A"] == pytest.approx(2 * np.sqrt(2) * rms, rel=1e-2)
+    assert result["slope_rms_mrad"] == pytest.approx(1e3 * q * rms, rel=2e-3)
+    expected = np.sqrt(2) * np.linalg.norm(inplane)
+    assert result["inplane_rms_A"] == pytest.approx(np.full(4, expected), rel=1e-2)
+    reference_result = measure_vertical(plain, order, 60, reference, slope_order=8)
+    for key in ("rms_A", "peak_to_peak_A", "slope_rms_mrad", "w_z", "explained_z"):
+        assert result[key] == pytest.approx(reference_result[key], rel=1e-9, abs=1e-12)
+
+
+def test_slope_order_limits_the_harmonics():
+    """Two z harmonics, (1, 0) and (5, 0): slope_order 4 gives the slope of the first one only,
+    5 gives both, added in quadrature. Both orders give the same rms_A."""
+    from wse2_4dstem.analysis.vertical_depth import measure_vertical
+
+    cell = np.array([[40.0, 0.0], [0.0, 37.0]])
+    maps = _synthetic_maps(cell, {0: {(1, 0): np.array([0, 0, 0.02]), (5, 0): np.array([0, 0, 0.01])}}, 0.05)
+    low, both = (measure_vertical(maps, [0], 60, 0, slope_order=order) for order in (4, 5))
+    q = 2 * np.pi / 40.0
+    assert low["slope_rms_mrad"][0] == pytest.approx(1e3 * np.sqrt(2) * 0.02 * q, rel=3e-3)
+    assert both["slope_rms_mrad"][0] == pytest.approx(1e3 * np.sqrt(2) * q * np.hypot(0.02, 5 * 0.01), rel=3e-3)
+    assert low["rms_A"] == both["rms_A"]
+
+
+def test_local_corrugation_of_the_interface_layer_needs_a_deeper_reference():
+    """The reason for vertical_reference = 1: a decaying z field (from `slab_displacements`) plus
+    an extra z pattern on layer 0 only, in a different harmonic. With reference 1, the measured
+    and predicted w_z agree. With reference 0 they don't, and explained_z of layer 1 is
+    clearly below 1. rms_A is the same for both references."""
+    from wse2_4dstem.analysis.vertical_depth import measure_vertical, predict_vertical
+
+    stiffness, n, d = _trigonal_from_cubic(*CUBIC_GPA), 8, 2.06
+    maps = _synthetic_stack(stiffness, n, d, extra={(2, 1): np.array([0.0, 0.0, 0.03])})
+    for block, order in (("bottom", list(range(n - 1, -1, -1))), ("top", list(range(n, 2 * n)))):
+        measured = [measure_vertical(maps, order, 30, r, 8) for r in (0, 1)]
+        predicted = [np.array(predict_vertical(stiffness, maps, block, order, 30, r, d)["predicted_w_z"][r:], float)
+                     for r in (0, 1)]
+        assert np.allclose(predicted[1], measured[1]["w_z"][1:], atol=3e-3)
+        assert np.abs(predicted[0] - measured[0]["w_z"]).max() > 0.05
+        assert measured[0]["explained_z"][1] < 0.8
+        assert measured[0]["rms_A"] == measured[1]["rms_A"]
+
+
+def test_vertical_reference_must_exist():
+    """A block without layer `reference` (1+1 with reference 1) and a reference layer without
+    z corrugation raise. So do, in the config, vertical_reference < 0, slope_order < 1 and an
+    unknown substrate_block."""
+    from wse2_4dstem.analysis.depth_comparison import DepthCase, DepthComparisonConfig
+    from wse2_4dstem.analysis.vertical_depth import measure_vertical, predict_vertical
+
+    cell = np.array([[40.0, 0.0], [0.0, 37.0]])
+    inplane, vertical = np.array([0.1, 0.0, 0.0]), np.array([0.0, 0.0, 0.02])
+    maps = _synthetic_maps(cell, {0: {(1, 0): vertical}, 1: {(1, 0): inplane}}, 0.5,
+                           structure_info={"material": "graphite", "interface": "parallel", "theta_actual": 2.0})
+    for order, reference in (([0], 1), ([0, 1], 2), ([0], -1)):
+        with pytest.raises(ValueError, match="no layer"):
+            measure_vertical(maps, order, 30, reference, 8)
+        with pytest.raises(ValueError, match="no layer"):
+            predict_vertical(_hexagonal_example(), maps, "bottom", order, 30, reference, 3.33)
+    with pytest.raises(ValueError, match="no z corrugation"):
+        measure_vertical(maps, [0, 1], 30, 1, 8)
+    with pytest.raises(ValueError, match="vertical_reference"):
+        DepthComparisonConfig(vertical_reference=-1)
+    with pytest.raises(ValueError, match="slope_order"):
+        DepthComparisonConfig(slope_order=0)
+    with pytest.raises(ValueError, match="substrate_block"):
+        DepthComparisonConfig(cases=[{"label": "x", "groundtruth": "gt", "substrate_block": "middle"}])
+
+
+@pytest.mark.parametrize("block", ["bottom", "top"])
+def test_vertical_decay_of_stiff_layers_is_a_chain_with_c44_over_c33(block):
+    """Analytic limit: for C13 = C14 = 0, as C11 and C66 → ∞ the layers cannot stretch, and
+    `slab_displacements` with a z-only U_0 tends to `chain_profile` with X = (C44/C33)(q·d)².
+    This is where √(C33/C44)/q comes from. The difference falls as 1/C11."""
+    import dataclasses
+
+    from wse2_4dstem.analysis.anisotropic_depth import slab_displacements, stiffness_tensor
+    from wse2_4dstem.analysis.depth_comparison import chain_profile
+
+    base, d, n = dataclasses.replace(_hexagonal_example(), c13=0.0), 3.33, 6
+    u0 = np.array([0.0, 0.0, 0.02 + 0.01j])
+    differences = []
+    for factor in (1e3, 1e6):
+        tensor = stiffness_tensor(dataclasses.replace(base, c11=base.c11 * factor, c66=base.c66 * factor), 13.0)
+        worst = 0.0
+        for qd in (0.1, 0.5, 1.5):
+            u = slab_displacements(tensor, qd / d * np.array([0.6, 0.8]), u0, d, n, block)
+            worst = max(worst, np.abs(u[:, 2] / u0[2] - chain_profile(base.c44 / base.c33 * qd ** 2, n)).max())
+        differences.append(worst)
+    assert differences[1] < 1e-8
+    assert differences[0] / differences[1] == pytest.approx(1e3, rel=0.02)
+
+
+@pytest.mark.parametrize("reference", [1, 2, 4])
+def test_restarting_the_slab_at_a_deeper_layer_changes_nothing(reference):
+    """Each layer is coupled only to its neighbours, so solving again from layer r, clamped to
+    the solution's own U_r, gives the same deeper layers to 1e-12 (C14 ≠ 0, general complex
+    U_0, both blocks). This is why the prediction can start at vertical_reference."""
+    from wse2_4dstem.analysis.anisotropic_depth import slab_displacements, stiffness_tensor
+
+    tensor, g, d, n = stiffness_tensor(_trigonal_from_cubic(*CUBIC_GPA), 2.0), np.array([0.07, 0.04]), 2.06, 12
+    u0 = np.array([0.2 - 0.1j, 0.3 + 0.25j, -0.05 + 0.1j])
+    for block in ("bottom", "top"):
+        u = slab_displacements(tensor, g, u0, d, n, block)
+        again = slab_displacements(tensor, g, u[reference], d, n - reference, block)
+        assert np.allclose(again, u[reference:], rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("material", ["diamond", "wse2"])
+def test_predict_vertical_matches_a_synthetic_block(material):
+    """2c maps of a stack built with `slab_displacements` (several harmonics; diamond with
+    C14 ≠ 0 and each block in its own frame, 2H WSe₂ with C14 = 0): `predict_vertical` gives
+    the measured w_z and rms_A in both blocks for references 0 and 1 (to 1e-5: the linear
+    interpolation scales all layers alike, so it cancels), and None above the reference. For
+    diamond, the wrong sign of C14 is at least 100 times further off."""
+    import dataclasses
+
+    from wse2_4dstem.analysis.vertical_depth import measure_vertical, predict_vertical
+
+    stiffness = _trigonal_from_cubic(*CUBIC_GPA) if material == "diamond" else _hexagonal_example()
+    n, d = 8, 2.06
+    maps = _synthetic_stack(stiffness, n, d, material)
+    flipped = dataclasses.replace(stiffness, c14=-stiffness.c14)
+    for block, order in (("bottom", list(range(n - 1, -1, -1))), ("top", list(range(n, 2 * n)))):
+        for reference in (0, 1):
+            measured = measure_vertical(maps, order, 30, reference, 8)
+            result = predict_vertical(stiffness, maps, block, order, 30, reference, d)
+            assert result["predicted_w_z"][:reference] == result["predicted_rms_A"][:reference] == [None] * reference
+            assert result["predicted_w_z"][reference] == pytest.approx(1.0)
+            w_z = np.array(measured["w_z"][reference:])
+            error = np.abs(np.array(result["predicted_w_z"][reference:]) - w_z).max()
+            assert error < 1e-5
+            assert result["predicted_rms_A"][reference:] == pytest.approx(measured["rms_A"][reference:], rel=1e-5)
+            if material == "diamond":
+                wrong = predict_vertical(flipped, maps, block, order, 30, reference, d)["predicted_w_z"][reference:]
+                assert np.abs(np.array(wrong) - w_z).max() > max(2e-3, 100 * error)
+
+
+def test_interface_harmonics_by_total_power_keeps_vertical_ones():
+    """A field with one in-plane harmonic and one that is almost purely vertical: "in_plane"
+    drops the vertical one (as in 5d), "all" keeps both with their amplitudes. The default is
+    "in_plane". Another value raises."""
+    from wse2_4dstem.analysis.anisotropic_depth import interface_harmonics
+
+    cell = np.array([[40.0, 3.0], [-12.0, 37.0]])
+    inplane, vertical = np.array([0.1, 0.05j, 0.0]), np.array([1e-5, 0.0, 0.04j])
+    maps = _synthetic_maps(cell, {0: {(1, 0): inplane, (0, 1): vertical}}, 0.25)
+    reciprocal = 2 * np.pi * np.linalg.inv(cell).T
+    default, explicit, everything = (interface_harmonics(maps, 0, 30, 1e-4, **kwargs)
+                                     for kwargs in ({}, {"power": "in_plane"}, {"power": "all"}))
+    assert all(np.array_equal(one, two) for one, two in zip(default, explicit))
+    assert len(default[0]) == 2 and np.allclose(np.abs(default[0]), np.abs(reciprocal[0]))
+    assert len(everything[0]) == 4
+    for g, amplitude in ((reciprocal[0], inplane), (reciprocal[1], vertical)):
+        match = np.flatnonzero(np.all(np.isclose(everything[0], g), axis=1))
+        assert len(match) == 1 and np.allclose(everything[1][match[0]], amplitude, atol=1e-3)
+    with pytest.raises(ValueError, match="power"):
+        interface_harmonics(maps, 0, 30, power="vertical")
+
+
+def test_block_tensor_for_hexagonal_and_trigonal_materials():
+    """Diamond: `block_tensor` = `stiffness_tensor` in the frame from `block_frame`, for both
+    blocks and both interfaces. Graphite and 2H WSe₂ with C14 ≈ 0 (numerical noise): exactly
+    C14 = 0, unchanged by any rotation about z, and no error for 2H. A 2H material with a real
+    C14 still raises."""
+    import dataclasses
+
+    from wse2_4dstem.analysis.anisotropic_depth import block_frame, block_tensor, stiffness_tensor
+
+    diamond, hexagonal = _trigonal_from_cubic(*CUBIC_GPA), _hexagonal_example()
+    noisy = dataclasses.replace(hexagonal, c14=1e-4)
+    for interface in ("parallel", "antiparallel"):
+        for block in ("bottom", "top"):
+            info = {"material": "diamond", "interface": interface, "theta_actual": 2.0}
+            assert np.array_equal(block_tensor(diamond, info, block), stiffness_tensor(diamond, *block_frame(info, block)))
+            for material in ("graphite", "wse2"):
+                tensor = block_tensor(noisy, {**info, "material": material}, block)
+                assert np.array_equal(tensor, stiffness_tensor(hexagonal))
+                assert np.allclose(tensor, stiffness_tensor(hexagonal, 37.0))
+    with pytest.raises(ValueError, match="different orientations"):
+        block_tensor(diamond, {"material": "wse2", "interface": "parallel", "theta_actual": 2.0}, "top")
+
+
+def test_measure_case_adds_the_vertical_results(tmp_path):
+    """With ``vertical: true`` each block gets ``vertical`` with the measured and predicted lists
+    (one value per layer), the case gets ``substrate_block``, and everything else is the same
+    as without it. With ``false`` there is no new key. The block on the substrate, and every
+    block of a case without ``stiffness_GPa`` or without an elastic run, is measured but has
+    None for both predictions. The summary can be written as JSON, the figure is drawn from
+    it, and a reference layer the block doesn't have raises with the case's label."""
+    import dataclasses
+    import json
+
+    from wse2_4dstem.analysis.depth_comparison import DepthCase, DepthComparisonConfig, compare, measure_case
+    from wse2_4dstem.groundtruth.fields import save_maps
+    from wse2_4dstem.plotting.figures import vertical_depth
+
+    stiffness, n, d = _trigonal_from_cubic(*CUBIC_GPA), 6, 2.06
+    save_maps(_synthetic_stack(stiffness, n, d), tmp_path / "gt" / "groundtruth.npz")
+    for name, extra in (("el", {"stiffness_GPa": dataclasses.asdict(stiffness)}), ("chain_only", {"stiffness_GPa": None})):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "summary.json").write_text(json.dumps(
+            {"c66_GPa": stiffness.c66, "c44_GPa": stiffness.c44, "d_A": d, "a_A": 2.52, **extra}))
+
+    def case(elastic="el", substrate=None) -> DepthCase:
+        return DepthCase(label="synthetic", groundtruth="gt", elastic=elastic, substrate_block=substrate)
+
+    def measure(vertical: bool, reference: int = 1, **kwargs) -> dict:
+        cfg = DepthComparisonConfig(samples=30, vertical=vertical, vertical_reference=reference)
+        return measure_case(case(**kwargs), cfg, tmp_path)
+
+    with_z, without = measure(True), measure(False)
+    assert "substrate_block" not in without
+    assert with_z.pop("substrate_block") is None
+    for name in ("bottom", "top"):
+        z = with_z["blocks"][name].pop("vertical")
+        assert "vertical" not in without["blocks"][name]
+        assert z["reference_layer"] == 1
+        for key in ("rms_A", "peak_to_peak_A", "inplane_rms_A", "slope_rms_mrad", "w_z", "explained_z",
+                    "predicted_w_z", "predicted_rms_A"):
+            assert len(z[key]) == n
+        assert np.allclose(z["predicted_w_z"][1:], z["w_z"][1:], atol=3e-3)
+    assert with_z == without
+
+    for kwargs, predicted in (({"substrate": "bottom"}, {"bottom": False, "top": True}),
+                              ({"elastic": "chain_only"}, {"bottom": False, "top": False}),
+                              ({"elastic": None}, {"bottom": False, "top": False})):
+        result = measure(True, **kwargs)
+        assert result["substrate_block"] == kwargs.get("substrate")
+        for name, expected in predicted.items():
+            z = result["blocks"][name]["vertical"]
+            assert len(z["w_z"]) == n
+            assert (z["predicted_w_z"] is not None) == (z["predicted_rms_A"] is not None) == expected
+
+    class Run:
+        def path(self, name: str):
+            return tmp_path / name
+
+    cfg = DepthComparisonConfig(cases=[case(substrate="bottom")], samples=30, vertical=True)
+    summary = json.loads(json.dumps(compare(cfg, tmp_path)))
+    vertical_depth(summary, Run())
+    assert (tmp_path / "vertical_profiles.png").stat().st_size > 0
+    with pytest.raises(ValueError, match="synthetic.*too few"):
+        measure(True, reference=n)
+
+
+# --- 5f: bending rigidity ----------------------------------------------------------------
+
+def test_fit_ripple_recovers_known_bending_and_stretching():
+    """Synthetic E = area·(¼·D·q⁴·A² + c·A⁴) gives D and the quartic share back to 1e-9 with a
+    vanishing misfit; without the A⁴ term in the energies the share is 0; noise shows up in the
+    misfit. `extrapolate` recovers D from exact D + b·q² values and needs two different q."""
+    from wse2_4dstem.relax.bending import extrapolate, fit_ripple
+
+    amplitude = np.array([0.04, 0.08, 0.12, 0.16, 0.2])
+    area, q, rigidity, c = 640.0, 0.13, 1.4, 3e-4
+    bending, stretching = area * rigidity * q ** 4 * amplitude ** 2 / 4, area * c * amplitude ** 4
+    d, share, misfit = fit_ripple(amplitude.tolist(), bending + stretching, area, q)
+    assert d == pytest.approx(rigidity, rel=1e-9)
+    assert share == pytest.approx((stretching / (bending + stretching))[-1], rel=1e-9)
+    assert misfit < 1e-9
+    d, share, _ = fit_ripple(amplitude.tolist(), bending, area, q)
+    assert d == pytest.approx(rigidity, rel=1e-9) and abs(share) < 1e-9
+    noise = 1e-3 * bending[-1] * np.array([1, -1, 1, -1, 1])
+    assert fit_ripple(amplitude.tolist(), bending + stretching + noise, area, q)[2] > 1e-4
+
+    waves = np.array([0.25, 0.13, 0.085, 0.062])
+    assert extrapolate(waves.tolist(), (13.25 - 20.0 * waves ** 2).tolist()) == pytest.approx(13.25, rel=1e-9)
+    with pytest.raises(ValueError, match="different wavevectors"):
+        extrapolate([0.1, 0.1], [1.0, 1.0])
+
+
+def test_bending_config_and_force_fields_that_cannot_bend():
+    """Fewer than 3 amplitudes or different wavelengths, and values ≤ 0, raise. `intralayer_only`
+    drops the interlayer term of graphite and WSe₂, so `pair_commands` has no ILP line for
+    them, and raises for diamond."""
+    from wse2_4dstem.materials import load_material
+    from wse2_4dstem.relax.bending import BendingConfig, intralayer_only, single_layer
+    from wse2_4dstem.relax.forcefields import assign_types, load_forcefield, pair_commands
+
+    for kwargs, message in (({"amplitudes_A": [0.1, 0.2]}, "amplitudes_A needs"),
+                            ({"wavelengths_A": [25.0, 25.0, 50.0]}, "wavelengths_A needs"),
+                            ({"amplitudes_A": [0.0, 0.1, 0.2]}, "must be > 0"),
+                            ({"wavelengths_A": [-25.0, 50.0, 100.0]}, "must be > 0"),
+                            ({"vacuum_A": 0.0}, "must be > 0"), ({"repeat_across": 0}, "must be > 0")):
+        with pytest.raises(ValueError, match=message):
+            BendingConfig(**kwargs)
+
+    for material, forcefield in (("graphite", "rebo_ilp_graphite"), ("wse2", "swmod_ilp_wse2")):
+        ff = load_forcefield(forcefield)
+        entry = load_material(material)
+        layer = single_layer(entry, entry.a_A, 2, 2, 30.0)
+        alone = intralayer_only(ff)
+        commands = pair_commands(alone, assign_types(layer, alone))
+        assert ff.interlayer is not None and not any("ilp" in command for command in commands)
+        assert commands[0].startswith(f"pair_style {ff.intralayer.pair_style}")
+    with pytest.raises(ValueError, match="do not bend separately"):
+        intralayer_only(load_forcefield("rebo_diamond"))
+
+
+@pytest.mark.parametrize("material, atoms_per_cell, sublayers, cutoff, bonds", [
+    ("graphite", 4, {1, 2}, 1.75, {1: 3, 2: 3}),
+    ("wse2", 6, {0, 1, 2}, 2.9, {0: 3, 1: 6, 2: 3})])
+def test_single_layer_and_ripple_geometry(material, atoms_per_cell, sublayers, cutoff, bonds):
+    """`single_layer` has one layer with all its sublayers (nx·ny·`atoms_per_cell` atoms), the
+    right number of bonds across both periodic edges, sublayer 1 at mid-height and the
+    requested cell height. `ripple` shifts only z, by A·cos with exactly one period along the
+    chosen axis. It averages to zero, moves atoms above each other together (so it keeps the
+    layer's thickness) and does not change the input."""
+    from wse2_4dstem.materials import load_material
+    from wse2_4dstem.relax.bending import ripple, single_layer
+
+    entry = load_material(material)
+    layer = single_layer(entry, entry.a_A, 4, 3, 30.0)
+    sublayer = layer.arrays["sublayer"]
+    assert len(layer) == 12 * atoms_per_cell
+    assert set(layer.arrays["layer"].tolist()) == {0} and set(sublayer.tolist()) == sublayers
+    assert np.allclose(layer.positions[sublayer == 1, 2], 15.0)
+    assert np.allclose(np.diag(layer.cell), [4 * entry.a_A, 3 * np.sqrt(3) * entry.a_A, 30.0])
+    i, j, distances = neighbor_list("ijd", layer, cutoff)
+    if material == "wse2":
+        keep = (sublayer[i] == 1) != (sublayer[j] == 1)              # W–Se bonds only
+        i, distances = i[keep], distances[keep]
+    counts = np.bincount(i, minlength=len(layer))
+    assert all(np.all(counts[sublayer == s] == bonds[s]) for s in sublayers)
+    assert np.ptp(distances) < 1e-6
+
+    before = layer.get_positions()
+    for axis in (0, 1):
+        shift = ripple(layer, axis, 0.2).get_positions() - before
+        expected = 0.2 * np.cos(2 * np.pi * before[:, axis] / layer.cell[axis, axis])
+        assert np.allclose(shift[:, :2], 0) and np.allclose(shift[:, 2], expected)
+        assert abs(shift[:, 2].mean()) < 1e-12
+        order = np.lexsort(np.round(before[:, :2] % layer.cell.lengths()[:2], 6).T)
+        if material == "wse2":                                       # the two Se above each other
+            se = order[sublayer[order] != 1].reshape(-1, 2)
+            assert np.allclose(before[se[:, 0], :2], before[se[:, 1], :2], atol=1e-6)
+            assert np.allclose(shift[se[:, 0], 2], shift[se[:, 1], 2])
+    assert np.array_equal(layer.get_positions(), before)
+
+
+def test_layer_script_holds_only_the_requested_types():
+    """With `held_types`: no box/relax, and z is held (setforce NULL NULL 0.0) for a group of
+    exactly those types. Without: box/relax in x and y and no setforce. Both print
+    ``LAYER_RESULT``."""
+    from wse2_4dstem.relax.bending import layer_script
+    from wse2_4dstem.relax.forcefields import load_forcefield
+
+    ff = load_forcefield("swmod_ilp_wse2")
+    held, free = (layer_script(ff, ["pair_style sw/mod"], "layer.data", 1e-9, types) for types in ([2, 5], None))
+    lines = [" ".join(line.split()) for line in held.splitlines()]
+    assert "group held type 2 5" in lines and "fix hold held setforce NULL NULL 0.0" in lines
+    assert "box/relax" not in held
+    assert "box/relax x 0.0 y 0.0 couple none" in free and "setforce" not in free
+    for script in (held, free):
+        assert "LAYER_RESULT" in script and "pair_style sw/mod" in script and "read_data       layer.data" in script
+
+
+def _relaxed_tube_or_sheet(atoms, ff, site, workdir, relax: str) -> tuple[float, float, float, float]:
+    """(energy per atom, lx, ly, mean distance from the cell's z axis) of a carbon structure
+    after relaxing the atoms and the cell directions in `relax`."""
+    import re
+
+    from wse2_4dstem.relax.forcefields import assign_types, pair_commands
+    from wse2_4dstem.relax.lammps import LammpsFiles, run_lammps, write_data_file
+    from wse2_4dstem.structures import BLOCK, LAYER, SUBLAYER
+
+    for name, value in ((LAYER, 0), (BLOCK, 0), (SUBLAYER, 1)):
+        atoms.set_array(name, np.full(len(atoms), value, dtype=int))
+    workdir.mkdir(parents=True)
+    table = assign_types(atoms, ff)
+    files = LammpsFiles(workdir, workdir / "c.data", workdir / "in.c", workdir / "unused.dump", table)
+    write_data_file(atoms, table, files.data_file, atom_style=ff.atom_style)
+    steps = []
+    for _ in range(3):
+        steps += [f"fix cell all box/relax {relax} vmax 0.0005 nreset 50", "minimize 1e-16 1e-9 100000 1000000",
+                  "unfix cell", "minimize 0.0 1e-9 100000 1000000"]
+    files.input_file.write_text("\n".join([
+        f"units {ff.units}", "boundary p p p", f"atom_style {ff.atom_style}", "atom_modify map array sort 0 0.0",
+        "read_data c.data", *pair_commands(ff, table), "neighbor 2.0 bin", "min_style cg", *steps,
+        "variable r atom sqrt((x-lx/2)^2+(y-ly/2)^2)", "compute radius all reduce ave v_r",
+        "thermo_style custom step pe c_radius", "run 0",
+        'print "CARBON $(pe/atoms:%.12f) $(lx:%.10f) $(ly:%.10f) $(c_radius:%.8f)"']) + "\n", encoding="utf-8")
+    run_lammps(files, site)
+    log = (workdir / "log.lammps").read_text(encoding="utf-8", errors="replace")
+    return tuple(float(value) for value in re.findall(r"^CARBON (\S+) (\S+) (\S+) (\S+)", log, re.MULTILINE)[-1])
+
+
+@pytest.mark.lammps
+def test_graphene_bending_rigidity_matches_nanotubes(tmp_path):
+    """Two routes to REBO graphene's D: `bending.run` (ripples, q → 0) vs rolled-up sheets,
+    E_tube − E_flat = area·D/(2R²), for (20,0) and (40,0) nanotubes relaxed along their axis,
+    with D(R) = D + b/R² extrapolated to R → ∞. Agree within 1 %. Also: D is the same along x
+    and y within 1 %, and a_A is the lattice constant of a separately relaxed flat sheet."""
+    from ase.build import graphene, make_supercell, nanotube
+
+    from wse2_4dstem.relax.bending import BendingConfig, intralayer_only, run
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.sites import current_site
+
+    site, ff = current_site(), intralayer_only(load_forcefield("rebo_ilp_graphite"))
+    result = run(BendingConfig(wavelengths_A=[50.0, 75.0, 100.0], amplitudes_A=[0.05, 0.1, 0.15, 0.2]),
+                 site, tmp_path / "ripples")
+    assert abs(result.anisotropy) < 0.01
+
+    sheet = make_supercell(graphene(a=2.46, vacuum=15.0), [[3, 0, 0], [2, 4, 0], [0, 0, 1]])
+    sheet.pbc = True
+    flat, lx, ly, _ = _relaxed_tube_or_sheet(sheet, ff, site, tmp_path / "flat", "x 0.0 y 0.0 couple none")
+    a = lx / 3
+    assert a == pytest.approx(result.a_A, rel=1e-5) and ly == pytest.approx(2 * np.sqrt(3) * a, rel=1e-5)
+
+    area_per_atom, radii, rigidities = np.sqrt(3) / 4 * a ** 2, [], []
+    for n in (20, 40):
+        tube = nanotube(n, 0, length=2, bond=a / np.sqrt(3))
+        radius = np.linalg.norm(tube.positions[:, :2] - tube.positions[:, :2].mean(axis=0), axis=1).mean()
+        box = 2 * radius + 30.0
+        tube.positions[:, :2] += box / 2 - tube.positions[:, :2].mean(axis=0)
+        tube.set_cell([box, box, tube.cell[2, 2]])
+        tube.pbc = True
+        energy, _, _, radius = _relaxed_tube_or_sheet(tube, ff, site, tmp_path / f"tube{n}", "z 0.0")
+        radii.append(radius)
+        rigidities.append(2 * radius ** 2 * (energy - flat) / area_per_atom)
+    inverse = 1 / np.square(radii)
+    slope = (rigidities[1] - rigidities[0]) / (inverse[1] - inverse[0])
+    assert result.d_eV == pytest.approx(rigidities[1] - slope * inverse[1], rel=0.01)
+
+
+@pytest.mark.lammps
+def test_wse2_bending_rigidity_is_isotropic_and_wavelength_independent(tmp_path):
+    """No second route for WSe₂, so this pins what bending must satisfy: D along x and y agree
+    within 1 %, D(q) tends to a constant (75 and 100 Å agree within 2 %), and the A⁴ share is
+    below 1 % at 0.2 Å. A stress left in the layer would give D(q) ∝ 1/q² instead: checked
+    by straining the relaxed cell by +0.1 %, which changes D at 100 Å by more than 10 %."""
+    from wse2_4dstem.materials import load_material
+    from wse2_4dstem.relax.bending import BendingConfig, intralayer_only, run, run_ripple
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.sites import current_site
+
+    cfg = BendingConfig(material="wse2", forcefield="swmod_ilp_wse2", wavelengths_A=[50.0, 75.0, 100.0],
+                        amplitudes_A=[0.05, 0.1, 0.15, 0.2])
+    site = current_site()
+    result = run(cfg, site, tmp_path / "ripples")
+    assert abs(result.anisotropy) < 0.01
+    along_x = {round(wave.wavelength_A / 25): wave for wave in result.ripples if wave.direction == "x"}
+    assert along_x[3].d_eV == pytest.approx(along_x[4].d_eV, rel=0.02)
+    assert all(abs(wave.quartic_share) < 0.01 for wave in result.ripples)
+
+    strained = run_ripple(cfg, load_material("wse2"), intralayer_only(load_forcefield("swmod_ilp_wse2")), site,
+                          tmp_path / "strained", 1.001 * result.a_A, "x", 100.0)
+    assert strained.d_eV > 1.1 * along_x[4].d_eV
+
+
+def test_zero_bending_changes_nothing():
+    """`slab_displacements` and `predict_vertical` with bending_eV = 0 give exactly the same
+    arrays as without the argument. A negative D raises."""
+    from wse2_4dstem.analysis.anisotropic_depth import slab_displacements, stiffness_tensor
+    from wse2_4dstem.analysis.vertical_depth import predict_vertical
+
+    stiffness = _hexagonal_example()
+    args = (stiffness_tensor(stiffness), np.array([0.1, 0.05]), np.array([0.1, 0.2j, 0.03]), 3.33, 6, "top")
+    assert np.array_equal(slab_displacements(*args), slab_displacements(*args, bending_eV=0.0))
+    maps = _synthetic_stack(stiffness, 4, 3.33, "graphite")
+    prediction = (stiffness, maps, "bottom", [3, 2, 1, 0], 30, 1, 3.33)
+    assert predict_vertical(*prediction) == predict_vertical(*prediction, bending_eV=0.0)
+    with pytest.raises(ValueError, match="bending rigidity"):
+        slab_displacements(*args, bending_eV=-1.0)
+
+
+@pytest.mark.parametrize("block", ["bottom", "top"])
+def test_bending_of_stiff_layers_is_a_chain(block):
+    """Analytic limit: for C13 = C14 = 0 and C11, C66 → ∞, z alone tends to `chain_profile` with
+    X = [C44·(q·d)² + D·q⁴·d]/C33, with D in eV converted to GPa·Å³ (written out here as
+    160.21766, not imported). The difference falls as 1/C11. A wrong unit or power of q would
+    show up, because q·d runs from 0.1 to 1.5 (where the bending term goes from 1 % of the
+    sliding term to more than twice it)."""
+    import dataclasses
+
+    from wse2_4dstem.analysis.anisotropic_depth import slab_displacements, stiffness_tensor
+    from wse2_4dstem.analysis.depth_comparison import chain_profile
+
+    base, d, n, rigidity = dataclasses.replace(_hexagonal_example(), c13=0.0), 3.33, 6, 1.4
+    u0 = np.array([0.0, 0.0, 0.02 + 0.01j])
+    differences = []
+    for factor in (1e3, 1e6):
+        tensor = stiffness_tensor(dataclasses.replace(base, c11=base.c11 * factor, c66=base.c66 * factor), 13.0)
+        worst = 0.0
+        for qd in (0.1, 0.5, 1.5):
+            q = qd / d
+            x = (base.c44 * qd ** 2 + rigidity * 160.21766 * q ** 4 * d) / base.c33
+            u = slab_displacements(tensor, q * np.array([0.6, 0.8]), u0, d, n, block, rigidity)
+            worst = max(worst, np.abs(u[:, 2] / u0[2] - chain_profile(x, n)).max())
+        differences.append(worst)
+    assert differences[1] < 1e-8
+    assert differences[0] / differences[1] == pytest.approx(1e3, rel=0.02)
+
+
+def test_bending_keeps_the_restart_property_and_the_synthetic_prediction():
+    """Bending acts within each layer, so restarting at a deeper layer still gives the same
+    result (1e-12), and z fades faster with a larger D. `predict_vertical` with the right D
+    recovers maps built with `slab_displacements(bending_eV=D)` to 1e-5 for references 0 and
+    1. Without D it is at least 100 times further off."""
+    from wse2_4dstem.analysis.anisotropic_depth import slab_displacements, stiffness_tensor
+    from wse2_4dstem.analysis.vertical_depth import measure_vertical, predict_vertical
+
+    stiffness, d, n, rigidity = _hexagonal_example(), 3.33, 6, 1.4
+    tensor, g, u0 = stiffness_tensor(stiffness), np.array([0.2, 0.1]), np.array([0.1, 0.2j, 0.03 + 0.01j])
+    for block in ("bottom", "top"):
+        u = slab_displacements(tensor, g, u0, d, n, block, rigidity)
+        assert np.allclose(slab_displacements(tensor, g, u[2], d, n - 2, block, rigidity), u[2:], rtol=0, atol=1e-12)
+        outer = [abs(slab_displacements(tensor, g, u0, d, n, block, value)[-1, 2]) for value in (0.0, 1.4, 5.0)]
+        assert outer[0] > outer[1] > outer[2] > 0
+
+    maps = _synthetic_stack(stiffness, n, d, "graphite", bending_eV=rigidity)
+    for block, order in (("bottom", list(range(n - 1, -1, -1))), ("top", list(range(n, 2 * n)))):
+        for reference in (0, 1):
+            w_z = np.array(measure_vertical(maps, order, 30, reference, 8)["w_z"][reference:])
+            right, without = (np.abs(np.array(predict_vertical(stiffness, maps, block, order, 30, reference, d, value)
+                                              ["predicted_w_z"][reference:]) - w_z).max() for value in (rigidity, 0.0))
+            assert right < 1e-5 and without > max(0.01, 100 * right)
+
+
+def test_measure_case_adds_the_bending_prediction(tmp_path):
+    """A case with ``bending`` gets ``bending_eV`` and, in each block's ``vertical``, the two
+    predictions with bending (None on the substrate). Everything else, including the in-plane
+    predictions and the z prediction without bending, is the same as without it, and a case
+    without ``bending`` has no new key. Another material or force field than the 5b run's, and
+    ``bending`` without ``elastic``, ``stiffness_GPa`` or ``vertical: true``, raise with the
+    case's label. The figure is drawn with and without bending."""
+    import dataclasses
+    import json
+
+    from wse2_4dstem.analysis.depth_comparison import DepthCase, DepthComparisonConfig, compare, measure_case
+    from wse2_4dstem.groundtruth.fields import save_maps
+    from wse2_4dstem.plotting.figures import vertical_depth
+
+    stiffness, n, d, rigidity = _hexagonal_example(), 6, 3.33, 1.4
+    save_maps(_synthetic_stack(stiffness, n, d, "graphite", bending_eV=rigidity), tmp_path / "gt" / "groundtruth.npz")
+
+    def write(name: str, **content) -> None:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "summary.json").write_text(json.dumps(content))
+
+    same = {"material": "graphite", "forcefield": "rebo_ilp_graphite"}
+    elastic = {"c66_GPa": stiffness.c66, "c44_GPa": stiffness.c44, "d_A": d, "a_A": 2.52, **same}
+    write("el", **elastic, stiffness_GPa=dataclasses.asdict(stiffness))
+    write("chain_only", **elastic, stiffness_GPa=None)
+    write("bend", d_eV=rigidity, **same)
+    write("other_material", d_eV=13.25, material="wse2", forcefield="swmod_ilp_wse2")
+    write("other_forcefield", d_eV=rigidity, material="graphite", forcefield="something_else")
+
+    def measure(vertical: bool = True, **kwargs) -> dict:
+        case = DepthCase(**{"label": "synthetic", "groundtruth": "gt", "elastic": "el", **kwargs})
+        return measure_case(case, DepthComparisonConfig(samples=30, vertical=vertical), tmp_path)
+
+    with_bending, without = measure(bending="bend"), measure()
+    assert with_bending.pop("bending_eV") == rigidity and "bending_eV" not in without
+    for name in ("bottom", "top"):
+        z = with_bending["blocks"][name]["vertical"]
+        predicted, rms = z.pop("predicted_w_z_bending"), z.pop("predicted_rms_A_bending")
+        assert len(predicted) == len(rms) == n and predicted[0] is rms[0] is None
+        assert np.allclose(predicted[1:], z["w_z"][1:], atol=1e-5)
+        assert np.abs(np.array(z["predicted_w_z"][1:]) - z["w_z"][1:]).max() > 0.01
+    assert with_bending == without
+
+    held = measure(bending="bend", substrate_block="bottom")["blocks"]
+    assert held["bottom"]["vertical"]["predicted_w_z_bending"] is held["bottom"]["vertical"]["predicted_rms_A_bending"] is None
+    assert held["top"]["vertical"]["predicted_w_z_bending"] is not None
+
+    for kwargs, message in (({"bending": "other_material"}, "material 'wse2'"),
+                            ({"bending": "other_forcefield"}, "forcefield 'something_else'"),
+                            ({"bending": "bend", "elastic": None}, "needs an elastic run"),
+                            ({"bending": "bend", "elastic": "chain_only"}, "needs an elastic run"),
+                            ({"bending": "bend", "vertical": False}, "vertical: true")):
+        with pytest.raises(ValueError, match=f"synthetic.*{message}"):
+            measure(**kwargs)
+
+    for bending in (None, "bend"):
+        folder = tmp_path / f"figure_{bending}"
+        folder.mkdir()
+
+        class Run:
+            def path(self, name: str):
+                return folder / name
+
+        cfg = DepthComparisonConfig(cases=[DepthCase(label="synthetic", groundtruth="gt", elastic="el", bending=bending)],
+                                    samples=30, vertical=True)
+        vertical_depth(json.loads(json.dumps(compare(cfg, tmp_path))), Run())
+        assert (folder / "vertical_profiles.png").stat().st_size > 0
+
+
 # --- 5c: depth comparison ----------------------------------------------------------------
 
 def _hex_cell(side: float) -> np.ndarray:

@@ -47,7 +47,7 @@ the boundary's core (its displacements are the input), and the displacement betw
 atoms of a bilayer. 2c follows sublayer 1, the lower atom: the one next to the interface in
 the top block, the one 0.5 Å further away in the bottom block. This explains most of the
 difference between the two blocks' measured w: matching atoms (sublayer 1 in one block, 2 in
-the other) cut the difference in w1 from 4.6 to 0.3 % at 5° and from 1.3 to 0.09 % at 3°
+the other) cut the difference in w1 from 4.7 to 0.3 % at 5° and from 1.4 to 0.09 % at 3°
 (relaxed 6+6 test cells, from low moiré harmonics).
 
 The constants are the force field's, not experimental ones. REBO overestimates C14 about 2.5×
@@ -56,10 +56,12 @@ the elastic model, not the depth profile of real diamond.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
+
+from wse2_4dstem.relax.elastic import GPA_PER_EV_PER_A3
 
 if TYPE_CHECKING:
     from wse2_4dstem.groundtruth.fields import GroundTruthMaps
@@ -146,13 +148,33 @@ def block_frame(structure_info: dict[str, Any], block: BlockName) -> tuple[float
     return float(structure_info["theta_actual"]), 0 if interface == "parallel" else 180
 
 
+def block_tensor(stiffness: TrigonalStiffness, structure_info: dict[str, Any],
+                 block: BlockName, tol: float = 1e-3) -> np.ndarray:
+    """`stiffness_tensor` of a block in the lab frame, also for hexagonal materials (task 5e).
+
+    |C14| < `tol`·C44 (graphite, 2H WSe₂): C14 is set to 0. The tensor is then the same for any
+    rotation about z, so it needs no `block_frame`, which raises for 2H. Otherwise
+    ``stiffness_tensor(stiffness, *block_frame(structure_info, block))``, so a 2H material with
+    a real C14 still raises."""
+    if abs(stiffness.c14) < tol * stiffness.c44:
+        return stiffness_tensor(replace(stiffness, c14=0.0))
+    return stiffness_tensor(stiffness, *block_frame(structure_info, block))
+
+
 def slab_displacements(tensor: np.ndarray, g_rad_per_A: np.ndarray, u0: np.ndarray, d_A: float,
-                       n_layers: int, block: BlockName) -> np.ndarray:
+                       n_layers: int, block: BlockName, bending_eV: float = 0.0) -> np.ndarray:
     """(n_layers, 3) complex U_j of one harmonic, for a clamped interface layer (U_0 = `u0`,
     3 complex components, Å) and a free outer surface (see the module docstring).
 
     `g_rad_per_A` is the 2-component moiré wavevector with 2π; `block` sets s (the direction of
-    z away from the interface). n_layers = 1 returns `u0`."""
+    z away from the interface). n_layers = 1 returns `u0`.
+
+    `bending_eV` (task 5f): bending rigidity D of each layer, which adds ½·D·q⁴·|z_j|² per area,
+    i.e. D·q⁴/d to Q_zz (D in eV → GPa·Å³ with `elastic.GPA_PER_EV_PER_A3`). 0 leaves the
+    result exactly as before. For layers too stiff to stretch (C13 = C14 = 0), z alone is then
+    a chain with X = [C44·(q·d)² + D·q⁴·d]/C33. Raises for D < 0."""
+    if bending_eV < 0:
+        raise ValueError(f"the bending rigidity must be ≥ 0, got {bending_eV} eV")
     if n_layers < 1:
         raise ValueError(f"need at least one layer, got {n_layers}")
     if block not in ("bottom", "top"):
@@ -167,6 +189,7 @@ def slab_displacements(tensor: np.ndarray, g_rad_per_A: np.ndarray, u0: np.ndarr
 
     normal = np.array([g[0] / q, g[1] / q, 0.0])
     in_plane = q ** 2 * np.einsum("j,ijkl,l->ik", normal, tensor, normal)        # Q
+    in_plane[2, 2] += bending_eV * GPA_PER_EV_PER_A3 * q ** 4 / d_A
     coupling = q * np.einsum("j,ijk->ik", normal, tensor[:, :, :, 2])            # R
     out_of_plane = tensor[:, 2, :, 2]                                            # T
 
@@ -203,8 +226,8 @@ def _sample_displacement(maps: "GroundTruthMaps", layer: int, samples: int) -> n
     return interpolator(points[..., ::-1])                                       # fields are [y, x]
 
 
-def interface_harmonics(maps: "GroundTruthMaps", layer: int, samples: int,
-                        min_share: float = 1e-6) -> tuple[np.ndarray, np.ndarray]:
+def interface_harmonics(maps: "GroundTruthMaps", layer: int, samples: int, min_share: float = 1e-6,
+                        power: Literal["in_plane", "all"] = "in_plane") -> tuple[np.ndarray, np.ndarray]:
     """((M, 2) G in rad/Å, (M, 3) complex amplitudes in Å) of one layer's 2c displacement.
 
     Same fractional grid, G convention and dropping rule as `depth_comparison.field_spectrum`
@@ -212,12 +235,18 @@ def interface_harmonics(maps: "GroundTruthMaps", layer: int, samples: int,
     keeps the complex x, y and z amplitudes: u(r) = Σ_G U_G·e^{iG·r}, r from the cell origin.
     Both G and −G are returned (U_−G = U_G*), so sums over them are real. Left out: the mean
     (G = 0, a uniform shift) and, for an even `samples`, the Nyquist harmonics, which have no
-    −G partner. Raises on NaN."""
+    −G partner. Raises on NaN.
+
+    `power` (task 5e): which power `min_share` is a share of: "in_plane" (x and y, as above) or
+    "all" (x, y and z), which keeps harmonics that are mostly vertical."""
+    if power not in ("in_plane", "all"):
+        raise ValueError(f"power must be 'in_plane' or 'all', got {power!r}")
+    components = 2 if power == "in_plane" else 3
     field = _sample_displacement(maps, layer, samples)
     coefficients = np.fft.fft2(field, axes=(0, 1)) / samples ** 2
-    power = (np.abs(coefficients[..., :2]) ** 2).sum(axis=-1)
-    power[0, 0] = 0.0
-    share = power / power.sum()
+    total = (np.abs(coefficients[..., :components]) ** 2).sum(axis=-1)
+    total[0, 0] = 0.0
+    share = total / total.sum()
 
     m = np.rint(np.fft.fftfreq(samples, d=1.0 / samples)).astype(int)
     m1, m2 = np.meshgrid(m, m, indexing="ij")

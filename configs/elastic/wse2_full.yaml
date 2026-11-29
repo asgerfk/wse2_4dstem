@@ -1,0 +1,7 @@
+# → wse2_4dstem.relax.elastic.ElasticConfig (scripts/05b_elastic_constants.py)
+# Also C11, C13, C14 (0 by symmetry) and C33, for the z displacement prediction (task 5e).
+# repeat_xy 1 to save time: d, C66 and C44 agree with the repeat_xy 3 run (2026-11-29) to the
+# printed digits (6.6210 Å, 79.51 GPa, 10.990 GPa).
+extends: elastic/wse2.yaml
+full_stiffness: true
+repeat_xy: 1

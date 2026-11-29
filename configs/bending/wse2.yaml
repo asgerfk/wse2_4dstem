@@ -1,0 +1,6 @@
+# → wse2_4dstem.relax.bending.BendingConfig (scripts/05f_bending_rigidity.py)
+# Bending rigidity D of one WSe2 layer (sw/mod only). D(q) depends more on q than for graphite
+# (about 10 % lower at 25 Å than for q → 0).
+extends: bending/graphite.yaml
+material: wse2
+forcefield: swmod_ilp_wse2

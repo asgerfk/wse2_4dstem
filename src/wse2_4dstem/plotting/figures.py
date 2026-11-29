@@ -351,6 +351,78 @@ def _thickest_per_angle(cases: list[dict]) -> list[dict]:
     return sorted(best.values(), key=lambda case: case["theta_deg"])
 
 
+def vertical_depth(summary: dict, run: "Run") -> None:
+    """Task 5e figure from `analysis.depth_comparison.compare` with ``vertical: true``:
+
+    vertical_profiles.png   one column per group, colour by θ (the thickest stack per θ, as in
+                            depth_profiles.png), depth in Å; measured as markers, model dashed.
+                            Top row: w_z from the reference layer on (log), labelled with that
+                            layer. Bottom row: rms z displacement in Å (linear). Blocks of 24 or
+                            more layers get a marker on every (n // 12)-th layer only, so the
+                            model line stays visible; the line covers every layer.
+
+    Bottom block, except where it is the ``substrate_block`` (both blocks are then drawn, the
+    one on the substrate with open markers and no model line). The legend is outside the axes,
+    so it covers no data. The prediction with bending (task 5f) is dotted, where a case has it."""
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib.lines import Line2D
+
+    cases = summary["cases"]
+    groups = list(dict.fromkeys(case["group"] for case in cases))
+    thetas = sorted({round(case["theta_deg"], 3) for case in cases})
+    ramp = THETA_STEPS if len(thetas) <= len(THETA_STEPS) else None
+    colour_of_theta = {theta: (ramp[index] if ramp else matplotlib.colormaps["Blues"](0.35 + 0.65 * index / max(len(thetas) - 1, 1)))
+                       for index, theta in enumerate(thetas)}
+    reference = cases[0]["blocks"]["bottom"]["vertical"]["reference_layer"]
+    ink = "#52514e"
+
+    shown = _thickest_per_angle(cases)
+    fig, axes = figure(width_frac=1.0, aspect=0.7, nrows=2, ncols=len(groups), squeeze=False, sharex="col", sharey="row")
+    on_substrate = with_bending = False
+    for column, group in enumerate(groups):
+        for case in (c for c in shown if c["group"] == group):
+            colour = colour_of_theta[round(case["theta_deg"], 3)]
+            for name in (("bottom", "top") if case["substrate_block"] == "bottom" else ("bottom",)):
+                block, held = case["blocks"][name], name == case["substrate_block"]
+                on_substrate |= held
+                vertical = block["vertical"]
+                depth = np.asarray(block["depth_A"])
+                marker = dict(marker="o", color=colour, markersize=3.5, linestyle="none", markeredgewidth=0.8,
+                              markerfacecolor="white" if held else colour, markeredgecolor=colour if held else "white")
+                every = max(1, len(depth) // 12)
+                for row, key, first in ((0, "w_z", reference), (1, "rms_A", 0)):
+                    axes[row, column].plot(depth[first:], np.asarray(vertical[key], float)[first:], zorder=3,
+                                           markevery=every, **marker)
+                    if vertical[f"predicted_{key}"] is not None:
+                        axes[row, column].plot(depth[reference:], vertical[f"predicted_{key}"][reference:], "--",
+                                               color=colour, linewidth=1.0, zorder=2)
+                    if vertical.get(f"predicted_{key}_bending") is not None:
+                        with_bending = True
+                        axes[row, column].plot(depth[reference:], vertical[f"predicted_{key}_bending"][reference:], ":",
+                                               color=colour, linewidth=1.4, zorder=2)
+        axes[0, column].set_title(group)
+        axes[1, column].set_xlabel("depth (Å)")
+    axes[0, 0].set_yscale("log")
+    axes[0, 0].set_ylim(5e-3, 1.5)
+    axes[0, 0].set_ylabel(f"w$_z$ (layer {reference} = 1)")
+    axes[1, 0].set_ylim(bottom=0.0)
+    axes[1, 0].set_ylabel("rms z displacement (Å)")
+
+    handles = [Line2D([], [], marker="o", linestyle="none", markersize=5, color=colour_of_theta[theta], label=f"{theta:.2f}°")
+               for theta in thetas]
+    handles += [Line2D([], [], marker="o", linestyle="none", markersize=4, color=ink, label="relaxed"),
+                Line2D([], [], linestyle="--", linewidth=1.0, color=ink, label="elastic model")]
+    if with_bending:
+        handles.append(Line2D([], [], linestyle=":", linewidth=1.4, color=ink, label="elastic model + bending"))
+    if on_substrate:
+        handles.append(Line2D([], [], marker="o", linestyle="none", markersize=4, color=ink, markerfacecolor="white",
+                              label="relaxed, block on substrate"))
+    fig.legend(handles=handles, fontsize=6, loc="center left", bbox_to_anchor=(1.0, 0.5))
+    fig.suptitle("z displacement against depth below the interface layer", fontsize=7, color=ink)
+    _close(fig, run.path("vertical_profiles.png"))
+
+
 def depth_comparison(summary: dict, run: "Run") -> None:
     """Task 5c figures from `analysis.depth_comparison.compare` (bottom block of each case;
     the blocks of a free N+N stack of one material should be equal by symmetry, but 2c follows

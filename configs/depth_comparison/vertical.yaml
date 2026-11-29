@@ -1,0 +1,31 @@
+# → wse2_4dstem.analysis.depth_comparison.DepthComparisonConfig (scripts/05c_depth_comparison.py)
+# Task 5e: how the z displacement fades with depth, measured and predicted. Laptop config:
+# cases in ../wse2_data, and laptop 5b runs with all the constants (2026-11-29: elastic/graphite_full.yaml, wse2_full.yaml and diamond_full.yaml) in this
+# repo's data/ folder, hence the ../wse2_4dstem/ detour. The graphite and WSe2 runs were made with
+# --set full_stiffness=true --set repeat_xy=1, which equals those two configs.
+results: ../wse2_data
+samples: 60
+w_floor: 0.01
+prediction: both
+# The graphite and WSe2 cases also get a prediction with the layers' bending rigidity D, from the
+# 05f runs of 2026-11-29 (1.402 and 13.296 eV). Diamond has none: its bilayers do not bend
+# separately.
+vertical: true
+vertical_reference: 1     # layer 0 has a local corrugation that does not reach deeper
+slope_order: 8
+cases:
+  - {label: "graphite 6+6 0.5°", group: graphite, groundtruth: groundtruth/gr_6p6_0p5deg_20261129-111805, elastic: ../wse2_4dstem/data/elastic/graphite_full_rep1_20261129-183303, bending: ../wse2_4dstem/data/bending/graphite_20261129-193834}
+  - {label: "graphite 6+6 1°",   group: graphite, groundtruth: groundtruth/gr_6p6_1deg_20261129-100328,   elastic: ../wse2_4dstem/data/elastic/graphite_full_rep1_20261129-183303, bending: ../wse2_4dstem/data/bending/graphite_20261129-193834}
+  - {label: "graphite 6+6 2°",   group: graphite, groundtruth: groundtruth/gr_6p6_2deg_20261129-100410,   elastic: ../wse2_4dstem/data/elastic/graphite_full_rep1_20261129-183303, bending: ../wse2_4dstem/data/bending/graphite_20261129-193834}
+  - {label: "graphite 6+6 3°",   group: graphite, groundtruth: groundtruth/gr_6p6_3deg_20261129-004354,   elastic: ../wse2_4dstem/data/elastic/graphite_full_rep1_20261129-183303, bending: ../wse2_4dstem/data/bending/graphite_20261129-193834}
+  - {label: "graphite 6+6 5°",   group: graphite, groundtruth: groundtruth/gr_6p6_5deg_20261129-004408,   elastic: ../wse2_4dstem/data/elastic/graphite_full_rep1_20261129-183303, bending: ../wse2_4dstem/data/bending/graphite_20261129-193834}
+  # the 48+48 slabs where they exist (1° and 2°)
+  - {label: "diamond 48+48 1°", group: diamond, groundtruth: groundtruth/dia_par_48p48_1deg_20261129-173913, elastic: ../wse2_4dstem/data/elastic/diamond_full_20261129-131821}
+  - {label: "diamond 48+48 2°", group: diamond, groundtruth: groundtruth/dia_par_48p48_2deg_20261129-004830, elastic: ../wse2_4dstem/data/elastic/diamond_full_20261129-131821}
+  - {label: "diamond 24+24 3°", group: diamond, groundtruth: groundtruth/dia_par_24p24_3deg_20261129-004703, elastic: ../wse2_4dstem/data/elastic/diamond_full_20261129-131821}
+  - {label: "diamond 24+24 5°", group: diamond, groundtruth: groundtruth/dia_par_24p24_5deg_20261129-004727, elastic: ../wse2_4dstem/data/elastic/diamond_full_20261129-131821}
+  # 1° is free-standing. At 2° and 3° the bottom block sits on the SiNx wall, which the model
+  # doesn't include, so only the top block is predicted.
+  - {label: "WSe2 6+6 1°", group: WSe2, groundtruth: groundtruth/par_6p6_1deg_20261116-082522, elastic: ../wse2_4dstem/data/elastic/wse2_full_rep1_20261129-183231, bending: ../wse2_4dstem/data/bending/wse2_20261129-193855}
+  - {label: "WSe2 6+6 2°", group: WSe2, groundtruth: groundtruth/par_6p6_2deg_sub0p2_20261121-234916, elastic: ../wse2_4dstem/data/elastic/wse2_full_rep1_20261129-183231, bending: ../wse2_4dstem/data/bending/wse2_20261129-193855, substrate_block: bottom}
+  - {label: "WSe2 6+6 3°", group: WSe2, groundtruth: groundtruth/par_6p6_3deg_sub0p2_20261121-235111, elastic: ../wse2_4dstem/data/elastic/wse2_full_rep1_20261129-183231, bending: ../wse2_4dstem/data/bending/wse2_20261129-193855, substrate_block: bottom}
