@@ -18,5 +18,7 @@ intralayer:
 interlayer: null
 references:
   - "REBO: Brenner et al., J. Phys.: Condens. Matter 14, 783 (2002)"
+  - "Cubic C11 / C12 / C44 (GPa): 1066 / 130 / 720 with this CH.rebo in LAMMPS (2026-11-29, relaxed ions); 1070 / 100 / 680 for REBO in Brenner et al. (2002), Table 10 (the difference from ours is unexplained); experiment 1079 / 124 / 578 (McSkimin & Andreatch, J. Appl. Phys. 43, 2944 (1972), as tabulated in arXiv:1205.4227; original not checked)"
+  - "C44 is too stiff, so REBO overestimates C14 = (2*C44 + C12 - C11)/(3*sqrt(2)) for (111) diamond: 118 GPa from these cubic constants (118 from 5b) against 47 GPa from experiment. The part of the deep tail due to C14 (task 5d) is therefore too strong for real diamond"
   - "LAMMPS pair_style rebo: https://docs.lammps.org/pair_airebo.html"
 validation: {}

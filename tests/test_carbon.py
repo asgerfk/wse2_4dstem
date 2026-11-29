@@ -218,20 +218,23 @@ def test_fit_shear_modulus_recovers_parabola():
         fit_shear_modulus(strains[:5], energy[:5], volume)
 
 
-@pytest.mark.parametrize("material, neighbours, bond", [
-    ("diamond", 4, lambda a: np.sqrt(3) * a * np.sqrt(2) / 4),
-    ("graphite", 3, lambda a: a / np.sqrt(3)),
+@pytest.mark.parametrize("material, neighbours, bond, periods", [
+    ("diamond", 4, lambda a: np.sqrt(3) * a * np.sqrt(2) / 4, 1),
+    ("graphite", 3, lambda a: a / np.sqrt(3), 1),
+    ("graphite", 3, lambda a: a / np.sqrt(3), 3),
 ])
-def test_bulk_cell_closes_across_the_periodic_boundary(material, neighbours, bond):
-    """The one-period bulk cell is the ideal crystal also across z: every diamond atom has 4
+def test_bulk_cell_closes_across_the_periodic_boundary(material, neighbours, bond, periods):
+    """The bulk cell is the ideal crystal also across z: every diamond atom has 4
     neighbours at √3·a_c/4 (none missing at the cell's top and bottom, so ABC closes after 3
     bilayers) and every graphite atom 3 at a/√3 and, Bernal, half the atoms of each layer sit
-    straight over an atom of the layer below, including layer 0 over the image of layer 1."""
+    straight over an atom of the layer below, including layer 0 over the image of the last
+    layer, for one period and for the three that the ILP cutoff needs."""
     from wse2_4dstem.materials import load_material
     from wse2_4dstem.relax.elastic import bulk_cell
 
     entry = load_material(material)
-    atoms = bulk_cell(entry, entry.a_A, entry.d_interlayer_A, 2)
+    atoms = bulk_cell(entry, entry.a_A, entry.d_interlayer_A, 2, periods)
+    assert len(set(atoms.arrays["layer"].tolist())) == periods * len(entry.stacking_period())
     i, d = neighbor_list("id", atoms, 1.75)
     assert np.all(np.bincount(i, minlength=len(atoms)) == neighbours)
     assert np.allclose(d, bond(entry.a_A), atol=1e-4)
@@ -239,6 +242,51 @@ def test_bulk_cell_closes_across_the_periodic_boundary(material, neighbours, bon
         i, j, D = neighbor_list("ijD", atoms, entry.d_interlayer_A + 0.01)
         vertical = (np.abs(D[:, 2]) > 1.0) & (np.linalg.norm(D[:, :2], axis=1) < 1e-6) & (D[:, 2] > 0)
         assert np.bincount(i[vertical], minlength=len(atoms)).sum() == len(atoms) // 2
+
+
+@pytest.mark.parametrize("material, forcefield, n_layers", [
+    ("graphite", "rebo_ilp_graphite", 6), ("wse2", "swmod_ilp_wse2", 4), ("diamond", "rebo_diamond", 3)])
+def test_bulk_cell_keeps_same_molecule_images_beyond_the_interlayer_cutoff(material, forcefield, n_layers):
+    """ILP skips pairs with the same molecule ID (= layer), so no atom may lie within the cutoff
+    of a z image of its own layer. Checked on the atoms, from a neighbour list over the z
+    images; one period fewer must fail (the 2-layer cell of the first 5b runs did). Diamond has
+    no interlayer term and keeps its one period."""
+    from wse2_4dstem.materials import load_material
+    from wse2_4dstem.relax.elastic import bulk_cell, interlayer_cutoff, stacking_periods
+    from wse2_4dstem.relax.forcefields import load_forcefield
+
+    entry, ff = load_material(material), load_forcefield(forcefield)
+    periods = stacking_periods(entry, ff, entry.d_interlayer_A)
+    assert periods * len(entry.stacking_period()) == n_layers
+    cutoff = interlayer_cutoff(ff)
+    if material == "diamond":
+        assert cutoff is None and periods == 1
+        return
+    assert cutoff == 16.0
+
+    def skipped_pairs(count: int) -> int:
+        atoms = bulk_cell(entry, entry.a_A, entry.d_interlayer_A, 1, count)
+        layer = atoms.arrays["layer"]
+        i, j, shift = neighbor_list("ijS", atoms, cutoff)
+        return int(np.sum((layer[i] == layer[j]) & (shift[:, 2] != 0)))
+
+    assert skipped_pairs(periods) == 0
+    assert skipped_pairs(periods - 1) > 0
+
+
+def test_interlayer_cutoff_needs_a_number():
+    """A force field whose interlayer arguments don't start with a cutoff raises instead of
+    falling back to a cell that may be too short."""
+    import dataclasses
+
+    from wse2_4dstem.relax.elastic import interlayer_cutoff
+    from wse2_4dstem.relax.forcefields import load_forcefield
+
+    ff = load_forcefield("rebo_ilp_graphite")
+    for args in ("", "taper 16.0"):
+        broken = dataclasses.replace(ff, interlayer=dataclasses.replace(ff.interlayer, pair_style_args=args))
+        with pytest.raises(ValueError, match="cutoff"):
+            interlayer_cutoff(broken)
 
 
 def test_parse_strain_output():
@@ -254,6 +302,37 @@ def test_parse_strain_output():
     assert parsed["energies"] == {"xy": {-0.004: -480.1, 0.0: -480.123}, "xz": {0.004: -480.12}}
     with pytest.raises(RuntimeError, match="EQ_CELL"):
         parse_strain_output("no cell here")
+
+
+@pytest.mark.lammps
+def test_graphite_bulk_spacing_matches_the_middle_of_a_free_slab(tmp_path):
+    """Two routes to the layer spacing: 5b's periodic bulk cell vs the middle gap of a free
+    8-layer Bernal slab relaxed by 2b, where every layer has its own molecule ID and the vacuum
+    (20 Å) is wider than the ILP cutoff. Agree within 0.002 Å. The 2-layer bulk cell, which
+    skipped the attraction between a layer and its own image, was 0.04 Å too wide."""
+    from wse2_4dstem.materials import load_material
+    from wse2_4dstem.relax.elastic import ElasticConfig, bulk_cell, run
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.relax.lammps import RelaxConfig, relax
+    from wse2_4dstem.relax.protocols import RelaxProtocol
+    from wse2_4dstem.sites import current_site
+    from wse2_4dstem.structures.io import finalize_structure
+
+    site, ff, graphite = current_site(), load_forcefield("rebo_ilp_graphite"), load_material("graphite")
+    bulk = run(ElasticConfig(material="graphite", forcefield=ff.name, repeat_xy=1), site, tmp_path / "bulk")
+
+    slab = bulk_cell(graphite, ff.lattice_constant_A, graphite.d_interlayer_A, 1, periods=4)
+    info = dict(slab.info)
+    slab.center(vacuum=10.0, axis=2)                   # 20 Å between the outer layers across z
+    info.pop("schema_version")
+    slab = finalize_structure(slab, **info)            # positions_rigid follow the shift
+    relaxed = relax(slab, RelaxConfig(forcefield=ff.name, protocol=RelaxProtocol(fire_tmax=3, ftol_eV_per_A=1e-6)),
+                    site, tmp_path / "slab")
+    z = relaxed.get_positions()[:, 2]
+    heights = np.array([z[relaxed.arrays["layer"] == layer].mean() for layer in range(8)])
+
+    assert bulk.n_layers == 6
+    assert bulk.d_A == pytest.approx(heights[4] - heights[3], abs=0.002)
 
 
 @pytest.mark.lammps
@@ -285,6 +364,403 @@ def test_diamond_111_shears_match_cubic_constants(tmp_path):
 
     assert trigonal.c44_GPa == pytest.approx((c11_c12 + c44) / 3, rel=0.01)
     assert trigonal.c66_GPa == pytest.approx((c11_c12 + 4 * c44) / 6, rel=0.01)
+
+
+# --- 5d: depth prediction with C14 -------------------------------------------------------
+
+CUBIC_GPA = (1066.0, 130.0, 720.0)          # REBO diamond C11, C12, C44 (rounded; only used as a consistent example)
+
+
+def _rotated_cubic(c11: float, c12: float, c44: float, azimuth_deg: float = 0.0) -> np.ndarray:
+    """Cubic stiffness tensor with z ∥ [111], x ∥ [1-10], then rotated by `azimuth_deg` about z.
+    Independent of `anisotropic_depth`: it starts from the cubic axes."""
+    identity = np.eye(3)
+    c = (c12 * np.einsum("ij,kl->ijkl", identity, identity)
+         + c44 * (np.einsum("ik,jl->ijkl", identity, identity) + np.einsum("il,jk->ijkl", identity, identity)))
+    for k in range(3):
+        c[k, k, k, k] += c11 - c12 - 2 * c44
+    x, z = np.array([1.0, -1.0, 0.0]) / np.sqrt(2), np.ones(3) / np.sqrt(3)
+    angle = np.radians(azimuth_deg)
+    turn = np.array([[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+    r = turn @ np.array([x, np.cross(z, x), z])
+    return np.einsum("ai,bj,ck,dl,ijkl->abcd", r, r, r, r, c)
+
+
+def _trigonal_from_cubic(c11: float, c12: float, c44: float):
+    """The textbook [111] relations, C14 positive (the orientation `bulk_cell` builds)."""
+    from wse2_4dstem.analysis.anisotropic_depth import TrigonalStiffness
+
+    return TrigonalStiffness(c11=(c11 + c12 + 2 * c44) / 2, c13=(c11 + 2 * c12 - 2 * c44) / 3,
+                             c14=abs(c11 - c12 - 2 * c44) / (3 * np.sqrt(2)), c33=(c11 + 2 * c12 + 4 * c44) / 3,
+                             c44=(c11 - c12 + c44) / 3, c66=(c11 - c12 + 4 * c44) / 6)
+
+
+def _threefold_azimuth(vectors: np.ndarray) -> float:
+    """Azimuth (deg, mod 120) shared by three-fold bond directions."""
+    phase = np.exp(3j * np.arctan2(vectors[:, 1], vectors[:, 0]))
+    assert abs(phase.mean()) > 0.999
+    return float(np.degrees(np.angle(phase.mean())) / 3 % 120)
+
+
+@pytest.mark.lammps
+def test_full_stiffness_of_diamond_matches_rotated_cubic_constants(tmp_path):
+    """Two routes: 5b with full_stiffness (strains of the [111] cell) vs the cubic REBO constants
+    of a cube-oriented cell (C11 from xx, C11 − C12 from the tetragonal strain, C44 from xy),
+    rotated to x ∥ [1-10], z ∥ [111]. Within 1 % (C13 is small: within 5 GPa):
+      C11' = (C11 + C12 + 2·C44)/2      C33' = (C11 + 2·C12 + 4·C44)/3
+      C13' = (C11 + 2·C12 − 2·C44)/3    C44' = (C11 − C12 + C44)/3    C66' = (C11 − C12 + 4·C44)/6
+      |C14'| = |C11 − C12 − 2·C44|/(3√2) ≈ 119 GPa
+    The sign is pinned too: positive for the orientation `bulk_cell` builds. The next test
+    gets the same sign from the bonds."""
+    from ase.build import bulk
+
+    from wse2_4dstem.relax.elastic import ElasticConfig, fit_shear_modulus, run, run_strains
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.sites import current_site
+    from wse2_4dstem.structures import BLOCK, LAYER, SUBLAYER
+
+    site = current_site()
+    strains = [-0.012, -0.008, -0.004, 0.0, 0.004, 0.008, 0.012]
+    result = run(ElasticConfig(material="diamond", forcefield="rebo_diamond", strains=strains, repeat_xy=2,
+                               full_stiffness=True), site, tmp_path / "trigonal").stiffness_GPa
+
+    cubic = bulk("C", "diamond", a=3.5668, cubic=True).repeat((2, 2, 2))
+    for name, value in ((LAYER, 0), (BLOCK, 0), (SUBLAYER, 1)):
+        cubic.set_array(name, np.full(len(cubic), value, dtype=int))
+    cubic.info.update(material="diamond", n_bottom=1, n_top=0, theta_actual=0.0)
+    output = run_strains(cubic, load_forcefield("rebo_diamond"), site, tmp_path / "cubic",
+                         ["xx", "tetragonal", "xy"], strains, 1e-8)
+    modulus = {kind: fit_shear_modulus(strains, [output["energies"][kind][g] for g in strains],
+                                       output["cell"]["vol"], factor)[0]
+               for kind, factor in (("xx", 0.5), ("tetragonal", 1.0), ("xy", 0.5))}
+    expected = _trigonal_from_cubic(modulus["xx"], modulus["xx"] - modulus["tetragonal"], modulus["xy"])
+
+    for name in ("c11", "c14", "c33", "c44", "c66"):
+        assert result[name] == pytest.approx(getattr(expected, name), rel=0.01), name
+    assert result["c13"] == pytest.approx(expected.c13, abs=5.0)
+    assert result["c14"] > 100.0
+
+
+def test_full_stiffness_from_known_moduli():
+    """The strain table, checked without LAMMPS: the quadratic energies of a known tensor,
+    contracted with each strain, give all six constants back, the sign of C14 included. Moduli
+    that break M(xy_xz) + M(xy_xz_minus) = 2·(C66 + C44) raise."""
+    import dataclasses
+
+    from wse2_4dstem.analysis.anisotropic_depth import stiffness_tensor
+    from wse2_4dstem.relax.elastic import full_stiffness
+
+    def modulus(tensor, **gamma):                       # E/V = ½·M·γ² for unit engineering strains
+        strain = np.zeros((3, 3))
+        for key, value in gamma.items():
+            i, j = "xyz".index(key[0]), "xyz".index(key[1])
+            strain[i, j] = strain[j, i] = value if i == j else value / 2
+        return float(np.einsum("ij,ijkl,kl->", strain, tensor, strain))
+
+    positive = _trigonal_from_cubic(*CUBIC_GPA)
+    for stiffness in (positive, dataclasses.replace(positive, c14=-positive.c14)):
+        tensor = stiffness_tensor(stiffness)
+        moduli = {"xy": modulus(tensor, xy=1), "xz": modulus(tensor, xz=1), "xx": modulus(tensor, xx=1),
+                  "zz": modulus(tensor, zz=1), "xx_zz": modulus(tensor, xx=1, zz=1),
+                  "xy_xz": modulus(tensor, xy=1, xz=1), "xy_xz_minus": modulus(tensor, xy=1, xz=-1)}
+        constants = full_stiffness(moduli)
+        assert constants == pytest.approx(dataclasses.asdict(stiffness), rel=1e-9)
+        with pytest.raises(ValueError, match="inconsistent"):
+            full_stiffness({**moduli, "xy_xz": moduli["xy_xz"] * 1.05})
+
+
+def test_sign_of_c14_follows_the_bond_directions():
+    """The sign of C14 from geometry, with no elastic calculation: rotate the cubic tensor to the
+    frame where the in-bilayer bonds (lower → upper atom) point the same way as in the built
+    structure. For `bulk_cell` and for both blocks of a parallel and an antiparallel twisted
+    stack, `block_frame` + `stiffness_tensor` must give that tensor. The antiparallel top block
+    has the opposite sign."""
+    from wse2_4dstem.analysis.anisotropic_depth import block_frame, stiffness_tensor
+    from wse2_4dstem.materials import load_material
+    from wse2_4dstem.relax.elastic import bulk_cell
+
+    # bond directions of the crystal behind _rotated_cubic(azimuth 0)
+    x, z = np.array([1.0, -1.0, 0.0]) / np.sqrt(2), np.ones(3) / np.sqrt(3)
+    frame = np.array([x, np.cross(z, x), z])
+    bonds = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]]) / 4 @ frame.T
+    reference = _threefold_azimuth(-bonds[bonds[:, 2] < 0])              # lower → upper atom of a bilayer
+
+    def tensor_from_bonds(atoms, layer: int) -> np.ndarray:
+        layers, sublayers = atoms.arrays["layer"], atoms.arrays["sublayer"]
+        i, j, vectors = neighbor_list("ijD", atoms, 1.75)
+        inside = ((layers[i] == layer) & (layers[j] == layer) & (sublayers[i] < 3) & (sublayers[j] < 3)
+                  & (vectors[:, 2] > 0.1))
+        return _rotated_cubic(*CUBIC_GPA, _threefold_azimuth(vectors[inside]) - reference)
+
+    stiffness = _trigonal_from_cubic(*CUBIC_GPA)
+    entry = load_material("diamond")
+    bulk = bulk_cell(entry, entry.a_A, entry.d_interlayer_A, 2)
+    assert np.allclose(stiffness_tensor(stiffness), tensor_from_bonds(bulk, 1), atol=1e-3)
+
+    for interface in ("parallel", "antiparallel"):
+        stack = _twisted("diamond", 2, interface)
+        for block, layer in (("bottom", 0), ("top", 3)):
+            azimuth, orientation = block_frame(stack.info, block)
+            assert orientation == (180 if (interface, block) == ("antiparallel", "top") else 0)
+            assert azimuth == (pytest.approx(stack.info["theta_actual"]) if block == "top" else 0.0)
+            ours = stiffness_tensor(stiffness, azimuth, orientation)
+            assert np.allclose(ours, tensor_from_bonds(stack, layer), atol=1e-3)
+            flipped = stiffness_tensor(stiffness, azimuth, 180 - orientation)
+            assert not np.allclose(flipped, tensor_from_bonds(stack, layer), atol=1.0)
+
+
+@pytest.mark.lammps
+def test_graphite_has_no_c14(tmp_path):
+    """Bernal graphite is hexagonal, so the xy ± xz strains must give |C14| < 1 % of C44: a case
+    where the right answer is known to be zero. Uses the 2-layer cell for speed: it leaves out
+    some ILP pairs (see `stacking_periods`), but keeps the symmetry."""
+    from wse2_4dstem.materials import load_material
+    from wse2_4dstem.relax.elastic import bulk_cell, fit_shear_modulus, run_strains
+    from wse2_4dstem.relax.forcefields import load_forcefield
+    from wse2_4dstem.sites import current_site
+
+    graphite = load_material("graphite")
+    strains = [-0.012, -0.008, -0.004, 0.0, 0.004, 0.008, 0.012]
+    kinds = ["xy", "xz", "xy_xz", "xy_xz_minus"]
+    output = run_strains(bulk_cell(graphite, graphite.a_A, graphite.d_interlayer_A, 1),
+                         load_forcefield("rebo_ilp_graphite"), current_site(), tmp_path, kinds, strains, 1e-8)
+    m = {kind: fit_shear_modulus(strains, [output["energies"][kind][g] for g in strains], output["cell"]["vol"])[0]
+         for kind in kinds}
+    assert abs(m["xy_xz"] - m["xy_xz_minus"]) / 4 < 0.01 * m["xz"]
+    assert m["xy_xz"] + m["xy_xz_minus"] == pytest.approx(2 * (m["xy"] + m["xz"]), rel=0.01)
+
+
+def test_stiffness_tensor_symmetry_and_rotation():
+    """C_ijkl has the minor and major symmetries and equals the rotated cubic tensor (built
+    from the cubic axes) with the sign of C14 that goes with a 180° turn; a 120° rotation
+    leaves it unchanged; 180° only flips the sign of C14; orientation=180 equals
+    azimuth_deg=180."""
+    import dataclasses
+
+    from wse2_4dstem.analysis.anisotropic_depth import stiffness_tensor
+
+    stiffness = _trigonal_from_cubic(*CUBIC_GPA)
+    c = stiffness_tensor(stiffness)
+    for other in (c.transpose(1, 0, 2, 3), c.transpose(0, 1, 3, 2), c.transpose(2, 3, 0, 1)):
+        assert np.allclose(c, other)
+    assert np.allclose(c, _rotated_cubic(*CUBIC_GPA, 180.0))
+    assert np.allclose(c, stiffness_tensor(stiffness, azimuth_deg=120.0))
+    flipped = stiffness_tensor(dataclasses.replace(stiffness, c14=-stiffness.c14))
+    assert np.allclose(stiffness_tensor(stiffness, azimuth_deg=180.0), flipped)
+    assert np.allclose(stiffness_tensor(stiffness, orientation=180), flipped)
+    assert not np.allclose(c, flipped)
+    assert np.allclose(stiffness_tensor(stiffness, 23.0), _rotated_cubic(*CUBIC_GPA, 203.0))
+
+
+def test_anisotropic_inputs_raise():
+    """A 5b run without ``stiffness_GPa`` and unstable constants raise, and so do a 2H material
+    (no single frame), an unknown interface or block, G = 0 and an empty block."""
+    import dataclasses
+
+    from wse2_4dstem.analysis.anisotropic_depth import (TrigonalStiffness, block_frame, slab_displacements,
+                                                        stiffness_tensor)
+
+    stiffness = _trigonal_from_cubic(*CUBIC_GPA)
+    constants = dataclasses.asdict(stiffness)
+    assert TrigonalStiffness.from_summary({"stiffness_GPa": constants}) == stiffness
+    for summary in ({}, {"stiffness_GPa": None}):
+        with pytest.raises(ValueError, match="full_stiffness"):
+            TrigonalStiffness.from_summary(summary)
+    for bad in ({"c44": -1.0}, {"c14": 600.0}, {"c13": 2000.0}, {"c33": -10.0}):
+        with pytest.raises(ValueError, match="not mechanically stable"):
+            TrigonalStiffness.from_summary({"stiffness_GPa": {**constants, **bad}})
+
+    info = {"material": "diamond", "interface": "parallel", "theta_actual": 2.0}
+    with pytest.raises(ValueError, match="different orientations"):
+        block_frame({**info, "material": "wse2"}, "top")
+    with pytest.raises(ValueError, match="interface"):
+        block_frame({**info, "interface": "none"}, "top")
+    with pytest.raises(ValueError, match="block"):
+        block_frame(info, "middle")
+    tensor = stiffness_tensor(stiffness)
+    with pytest.raises(ValueError, match="zero"):
+        slab_displacements(tensor, np.zeros(2), np.ones(3), 2.0, 4, "top")
+    with pytest.raises(ValueError, match="at least one layer"):
+        slab_displacements(tensor, np.array([0.1, 0.0]), np.ones(3), 2.0, 0, "top")
+
+
+@pytest.mark.parametrize("n_layers", [1, 2, 6, 48])
+def test_anisotropic_slab_reduces_to_the_chain(n_layers):
+    """C14 = 0 and a transverse U_0: `slab_displacements` equals U_0 · `chain_profile` with
+    X = (C66/C44)(q·d)² to 1e-10, for both blocks, any direction of G, and X from 0.01 to 10.
+    The longitudinal and vertical parts stay zero."""
+    import dataclasses
+
+    from wse2_4dstem.analysis.anisotropic_depth import slab_displacements, stiffness_tensor
+    from wse2_4dstem.analysis.depth_comparison import chain_profile
+
+    stiffness = dataclasses.replace(_trigonal_from_cubic(*CUBIC_GPA), c14=0.0)
+    d = 2.06
+    for x in (0.01, 0.5, 10.0):
+        q = np.sqrt(x * stiffness.c44 / stiffness.c66) / d
+        for angle in np.radians([0.0, 17.0, 100.0]):
+            g = q * np.array([np.cos(angle), np.sin(angle)])
+            u0 = (0.3 + 0.2j) * np.array([-np.sin(angle), np.cos(angle), 0.0])
+            expected = chain_profile(x, n_layers)[:, None] * u0
+            for block in ("bottom", "top"):
+                u = slab_displacements(stiffness_tensor(stiffness, 11.0), g, u0, d, n_layers, block)
+                assert np.allclose(u, expected, rtol=0, atol=1e-10)
+
+
+@pytest.mark.parametrize("block", ["bottom", "top"])
+def test_anisotropic_slab_matches_continuum_modes(block):
+    """C14 ≠ 0 and a block many decay lengths thick: the solution matches the three decaying modes
+    of the anisotropic continuum (a 6×6 eigenvalue problem solved here) down to z = 3/q, for
+    a general complex U_0. At q·d = 0.05 within 0.1 % of |U_0|, and the error falls 4× when d
+    is halved (a second-order discretisation). With the other sign of C14 the continuum
+    result differs by more than 5 %, so a sign mistake would be caught."""
+    import dataclasses
+
+    from wse2_4dstem.analysis.anisotropic_depth import slab_displacements, stiffness_tensor
+
+    stiffness = _trigonal_from_cubic(*CUBIC_GPA)
+    q, angle = 0.1, np.radians(37.0)
+    g = q * np.array([np.cos(angle), np.sin(angle)])
+    u0 = np.array([0.2 - 0.1j, 0.3 + 0.25j, -0.05 + 0.1j])
+    direction = 1.0 if block == "top" else -1.0
+
+    def continuum(tensor, z):                            # u(z) = Σ v_k·exp(p_k·q·z), decaying away from z = 0
+        n, m = np.array([*(g / q), 0.0]), np.array([0.0, 0.0, 1.0])
+        qq, rr, tt = (np.einsum("j,ijkl,l->ik", a, tensor, b) for a, b in ((n, n), (n, m), (m, m)))
+        companion = np.block([[np.zeros((3, 3)), np.eye(3)],
+                              [np.linalg.solve(tt, qq), -1j * np.linalg.solve(tt, rr + rr.T)]])
+        p, vectors = np.linalg.eig(companion)
+        decaying = p.real * direction < 0
+        assert decaying.sum() == 3
+        modes = vectors[:3, decaying]
+        return modes @ (np.linalg.solve(modes, u0)[:, None] * np.exp(np.outer(p[decaying], q * z)))
+
+    errors = []
+    tensor = stiffness_tensor(stiffness)
+    for qd in (0.1, 0.05):
+        d, depth = qd / q, np.arange(round(3 / qd) + 1)
+        u = slab_displacements(tensor, g, u0, d, round(20 / qd), block)[depth]
+        errors.append(np.abs(u - continuum(tensor, direction * depth * d).T).max() / np.linalg.norm(u0))
+    assert errors[1] < 1e-3
+    assert errors[0] / errors[1] == pytest.approx(4.0, rel=0.1)
+
+    z = direction * np.linspace(0, 3 / q, 20)
+    other = stiffness_tensor(dataclasses.replace(stiffness, c14=-stiffness.c14))
+    assert np.abs(continuum(tensor, z) - continuum(other, z)).max() > 0.05 * np.linalg.norm(u0)
+
+
+def _synthetic_maps(cell: np.ndarray, layers: dict[int, dict[tuple[int, int], np.ndarray]], spacing: float,
+                    shift=(0.0, 0.0, 0.0), **meta):
+    """2c maps of u(r) = shift + Σ_m 2·Re(U_m·e^{iG_m·r}) per layer ({layer: {(m1, m2): U_m}})."""
+    from wse2_4dstem.groundtruth.fields import GroundTruthMaps
+
+    corners = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]) @ cell
+    x = np.arange(corners[:, 0].min(), corners[:, 0].max() + spacing, spacing)
+    y = np.arange(corners[:, 1].min(), corners[:, 1].max() + spacing, spacing)
+    xy = np.stack(np.meshgrid(x, y, indexing="xy"), axis=-1)
+    reciprocal = 2 * np.pi * np.linalg.inv(cell).T
+    fields = []
+    for harmonics in layers.values():
+        u = np.zeros((*xy.shape[:2], 3)) + np.asarray(shift)
+        for m, amplitude in harmonics.items():
+            u += 2 * (np.exp(1j * xy @ (np.array(m) @ reciprocal))[..., None] * np.asarray(amplitude)).real
+        fields.append(np.moveaxis(u, -1, 0))
+    return GroundTruthMaps(x=x, y=y, fields={"displacement": np.stack(fields)}, units={},
+                           meta={"layers": list(layers), "cell_xy_A": cell.tolist(), **meta})
+
+
+@pytest.mark.parametrize("samples", [30, 31])
+def test_interface_harmonics_recover_a_known_field(samples):
+    """A synthetic 2c map with known complex x, y and z amplitudes (several harmonics, general
+    phases, a skewed periodic cell, plus a uniform shift): amplitudes and G come back within
+    the interpolation error, the shift is gone, G and −G are complex conjugates, and NaN or a
+    missing layer raises. The in-plane power per |G| agrees with `interface_spectrum`. With an
+    even and an odd number of samples."""
+    from wse2_4dstem.analysis.anisotropic_depth import interface_harmonics
+    from wse2_4dstem.analysis.depth_comparison import interface_spectrum
+
+    cell = np.array([[40.0, 3.0], [-12.0, 37.0]])
+    truth = {(1, 0): np.array([0.10 + 0.05j, -0.20 + 0.02j, 0.04 - 0.03j]),
+             (0, 1): np.array([-0.07j, 0.15, 0.02j]),
+             (2, -1): np.array([0.03, 0.01 - 0.02j, -0.01])}
+    maps = _synthetic_maps(cell, {3: truth}, 0.25, shift=(0.5, -0.3, 1.2))
+    g, u = interface_harmonics(maps, 3, samples, min_share=1e-4)
+    assert len(g) == 2 * len(truth)
+    reciprocal = 2 * np.pi * np.linalg.inv(cell).T
+    for m, amplitude in truth.items():
+        for sign, expected in ((1, amplitude), (-1, amplitude.conj())):
+            match = np.flatnonzero(np.all(np.isclose(g, sign * np.array(m) @ reciprocal), axis=1))
+            assert len(match) == 1 and np.allclose(u[match[0]], expected, atol=1e-3)
+
+    magnitude, share = interface_spectrum(maps, 3, samples)
+    power = (np.abs(u[:, :2]) ** 2).sum(axis=1)
+    for value in np.unique(np.round(np.linalg.norm(g, axis=1), 9)):
+        ours = power[np.isclose(np.linalg.norm(g, axis=1), value)].sum() / power.sum()
+        assert ours == pytest.approx(share[np.isclose(magnitude, value)].sum(), abs=1e-3)
+
+    with pytest.raises(ValueError, match="no layer"):
+        interface_harmonics(maps, 0, samples)
+    maps.fields["displacement"][0, 2, 5, 5] = np.nan
+    with pytest.raises(ValueError, match="NaN"):
+        interface_harmonics(maps, 3, samples)
+
+
+def test_measure_case_adds_the_anisotropic_prediction(tmp_path):
+    """Synthetic 2c map of a diamond stack (both blocks in their own frame) whose deeper layers
+    come from `slab_displacements` (C14 ≠ 0): with ``anisotropic: true`` the prediction matches
+    the measured w in both blocks, the chain doesn't, and everything else is the same as
+    without it. With ``anisotropic: false`` there is no new key. A 5b run without
+    ``stiffness_GPa``, or no 5b run, raises."""
+    import dataclasses
+    import json
+
+    from wse2_4dstem.analysis.anisotropic_depth import block_frame, slab_displacements, stiffness_tensor
+    from wse2_4dstem.analysis.depth_comparison import DepthCase, DepthComparisonConfig, measure_case
+    from wse2_4dstem.groundtruth.fields import save_maps
+
+    a, theta, n, d = 2.52, 5.0, 12, 2.06
+    period = a / (2 * np.sin(np.radians(theta) / 2))
+    cell = _hex_cell(period)
+    reciprocal = 2 * np.pi * np.linalg.inv(cell).T
+    info = {"material": "diamond", "theta_actual": theta, "a_used": a, "n_bottom": n, "n_top": n,
+            "interface": "parallel", "moire_period_A": period}
+    stiffness = _trigonal_from_cubic(*CUBIC_GPA)
+    start = {(1, 0): np.array([0.02j, 0.10, 0.01]), (0, 1): np.array([-0.09, 0.03j, 0.01j]),
+             (1, 1): np.array([0.05, -0.06 + 0.02j, -0.01]), (2, 1): np.array([0.01, 0.02, 0.0])}
+    layers = {layer: {} for layer in range(2 * n)}
+    for block, order in (("bottom", range(n - 1, -1, -1)), ("top", range(n, 2 * n))):
+        tensor = stiffness_tensor(stiffness, *block_frame(info, block))
+        for m, amplitude in start.items():
+            u = slab_displacements(tensor, np.array(m) @ reciprocal, amplitude, d, n, block)
+            for j, layer in enumerate(order):
+                layers[layer][m] = u[j]
+    maps = _synthetic_maps(cell, layers, 0.1, layer_heights_A=[d * layer for layer in layers],
+                           structure_info=info, summary={})
+    save_maps(maps, tmp_path / "gt" / "groundtruth.npz")
+    constants = dataclasses.asdict(stiffness)
+    for name, extra in (("el", {"stiffness_GPa": constants}), ("chain_only", {})):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "summary.json").write_text(json.dumps(
+            {"c66_GPa": stiffness.c66, "c44_GPa": stiffness.c44, "d_A": d, "a_A": a, **extra}))
+
+    def measure(anisotropic: bool, elastic: str | None = "el") -> dict:
+        return measure_case(DepthCase(label="synthetic", groundtruth="gt", elastic=elastic),
+                            DepthComparisonConfig(samples=30, anisotropic=anisotropic), tmp_path)
+
+    with_c14, without = measure(True), measure(False)
+    for block in ("bottom", "top"):
+        new = with_c14["blocks"][block].pop("predicted_anisotropic")
+        assert "predicted_anisotropic" not in without["blocks"][block]
+        w = np.array(with_c14["blocks"][block]["w"])
+        assert new[0] == pytest.approx(1.0)
+        assert np.allclose(new, w, atol=2e-3)
+        chain = np.array(with_c14["blocks"][block]["predicted_spectral"])
+        assert np.abs(chain - w).max() > 5 * np.abs(np.array(new) - w).max()
+    assert with_c14 == without
+    with pytest.raises(ValueError, match="full_stiffness"):
+        measure(True, "chain_only")
+    with pytest.raises(ValueError, match="needs an elastic run"):
+        measure(True, None)
 
 
 # --- 5c: depth comparison ----------------------------------------------------------------

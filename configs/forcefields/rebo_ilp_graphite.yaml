@@ -5,7 +5,8 @@ description: >
   REBO (2nd-generation Brenner) for the C–C bonds, one instance on all atoms (its 2 Å cutoff
   never reaches the next layer), + ilp/graphene/hbn (Ouyang–Leven–Hod ILP) between layers.
   Same REBO as rebo_diamond, so the two materials differ only in how the layers are coupled.
-lattice_constant_A: 2.45863        # scripts/05b_elastic_constants.py, 2026-11-28, bulk Bernal (experiment 2.4612)
+lattice_constant_A: 2.45863        # from the first 5b run (2026-11-28, 2-layer cell; experiment 2.4612). The fixed 5b gives
+                                   # 2.45853; kept so new cells match the existing series (4e-5 strain)
 units: metal
 atom_style: full                 # ILP uses the molecule ID as the layer identifier
 intralayer:
@@ -20,6 +21,7 @@ interlayer:
 references:
   - "LAMMPS pair_style ilp/graphene/hbn: https://docs.lammps.org/pair_ilp_graphene_hbn.html"
   - "BNCH.ILP (LAMMPS potentials/, header 2020-01-16): Ouyang, Mandelli, Urbakh & Hod, Nano Lett. 18, 6009 (2018), fitted to HSE+MBD for bilayer junctions. LAMMPS also ships BNC_MBD_bulk.ILP, a refit for bulk graphite (Ouyang et al., JCTC 16, 666 (2020)), not used here"
-  - "5b (2026-11-28, bulk Bernal, relaxed ions): a 2.4586 Å, d 3.368 Å (exp 3.354), C66 270 GPa, C44 2.89 GPa (exp ≈ 440–485 and 4–5 GPa: REBO graphene is soft in shear, the ratio C66/C44 = 94 is close to experiment)"
+  - "5b (2026-11-29, bulk Bernal, 6 layers, relaxed ions): a 2.4585 Å, d 3.3285 Å (exp 3.354), C66 273.5 GPa, C44 3.12 GPa (exp ≈ 440–485 and 4–5 GPa: REBO graphene is soft in shear, the ratio C66/C44 = 87.5 is close to experiment). The 2-layer cell of 2026-11-28 skipped ILP pairs between a layer and its own z image: d 3.368 Å, C44 2.89 GPa, ratio 93.6"
+  - "Experiment, C66 = (C11 - C12)/2: 440 GPa (Blakslee et al., J. Appl. Phys. 41, 3373 (1970)) and 485 GPa (Bosak et al., PRB 75, 153408 (2007)); C44: 5.0(3) GPa (Bosak) and 4.6(2) GPa (Nicklow et al.), but 0.27(9) GPa in Blakslee. Values as tabulated in arXiv:2109.07378, Table IV; original papers not checked"
   - "REBO: Brenner et al., J. Phys.: Condens. Matter 14, 783 (2002)"
 validation: {}                   # not set up: AB→AA and AB→SP energies against the ILP paper if needed

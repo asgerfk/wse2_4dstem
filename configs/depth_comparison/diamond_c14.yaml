@@ -1,0 +1,16 @@
+# → wse2_4dstem.analysis.depth_comparison.DepthComparisonConfig (scripts/05c_depth_comparison.py)
+# Task 5d: diamond only, the chain against the prediction with C14, for every angle of the
+# 24+24 series and the thickest slab at 2°. Laptop config (cases in ../wse2_data).
+# The elastic run is a laptop run of elastic/diamond_full.yaml (2026-11-29) in this repo's data/
+# folder, hence the ../wse2_4dstem/ detour. Add diamond 48+48 at 1° if it is run.
+results: ../wse2_data
+samples: 60
+w_floor: 0.01
+prediction: both
+anisotropic: true
+cases:
+  - {label: "diamond 24+24 1°", group: diamond, groundtruth: groundtruth/dia_par_24p24_1deg_20261129-004423, elastic: ../wse2_4dstem/data/elastic/diamond_full_20261129-131821}
+  - {label: "diamond 24+24 2°", group: diamond, groundtruth: groundtruth/dia_par_24p24_2deg_20261129-004629, elastic: ../wse2_4dstem/data/elastic/diamond_full_20261129-131821}
+  - {label: "diamond 48+48 2°", group: diamond, groundtruth: groundtruth/dia_par_48p48_2deg_20261129-004830, elastic: ../wse2_4dstem/data/elastic/diamond_full_20261129-131821}
+  - {label: "diamond 24+24 3°", group: diamond, groundtruth: groundtruth/dia_par_24p24_3deg_20261129-004703, elastic: ../wse2_4dstem/data/elastic/diamond_full_20261129-131821}
+  - {label: "diamond 24+24 5°", group: diamond, groundtruth: groundtruth/dia_par_24p24_5deg_20261129-004727, elastic: ../wse2_4dstem/data/elastic/diamond_full_20261129-131821}

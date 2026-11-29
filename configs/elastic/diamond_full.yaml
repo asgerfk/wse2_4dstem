@@ -1,0 +1,4 @@
+# → wse2_4dstem.relax.elastic.ElasticConfig (scripts/05b_elastic_constants.py)
+# Task 5d: also C11, C13, C14 and C33 (five more strains), for the depth prediction with C14.
+extends: elastic/diamond.yaml
+full_stiffness: true

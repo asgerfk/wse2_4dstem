@@ -18,9 +18,14 @@ relaxation should reach about 10× less far into graphite (in Å). These are pre
 depth comparison (task 5c) tests them against the relaxed structures.
 
 Both constants are *relaxed-ion* values (atoms re-minimised at each strain), as the static
-relaxation of a twisted stack is. The shears are applied to a periodic bulk cell of one
-stacking period (graphite: 2 layers, diamond: 3 bilayers along [111]), in a rectangular
-a × √3a cell, all in one LAMMPS run: relax the cell to zero stress, then
+relaxation of a twisted stack is. The shears are applied to a periodic bulk cell in a
+rectangular a × √3a cell. Its height is one stacking period for diamond (3 bilayers along
+[111]). With an interlayer potential (ILP/KC) it is as many periods as it takes to put a layer
+and its periodic image along z beyond the potential's cutoff (`stacking_periods`; graphite 6
+layers, WSe₂ 4): both have the same molecule ID, and the potential skips pairs with equal IDs,
+so a shorter cell silently loses attraction. One period of graphite (2 layers) gave d 3.368 Å
+and C44 2.89 GPa instead of 3.3285 Å and 3.12 GPa. All in one LAMMPS run: relax the cell to
+zero stress, then
 
     C66: change of the xy tilt (engineering strain γ = Δxy / ly)  →  E/V = ½ C66 γ²
     C44: change of the xz tilt (γ = Δxz / lz)                      →  E/V = ½ C44 γ²
@@ -51,9 +56,6 @@ from wse2_4dstem.structures.layers import CHALCOGEN_OFFSET, lattice_vectors, sta
 
 GPA_PER_EV_PER_A3 = 160.21766
 
-STRAIN_KINDS = ("xy", "xz", "tetragonal")   # tetragonal: x by 1 + γ, y by 1 − γ (E/V = (C11 − C12)·γ², cubic cells)
-
-
 @dataclass
 class ElasticConfig:
     """Config for scripts/05b_elastic_constants.py."""
@@ -63,7 +65,24 @@ class ElasticConfig:
     repeat_xy: int = 3                 # repeats of the rectangular a × √3a cell (LAMMPS copes with cells below the
                                        # 16 Å ILP cutoff; more repeats only cost time)
     ftol_eV_per_A: float = 1.0e-8      # tight: the shear energies are second order in γ
+    full_stiffness: bool = False       # also C11, C13, C14, C33 (task 5d: depth prediction with C14)
     n_procs: int | None = None
+
+
+# Task 5d: extra strains for the full trigonal stiffness (x ∥ a1, z ∥ [111]), all with
+# E/V = ½·M·γ² and relaxed ions. They add to xy (M = C66) and xz (M = C44):
+#   kind         applied strain                  M
+#   xx           ε_x = γ                         C11
+#   zz           ε_z = γ                         C33
+#   xx_zz        ε_x = ε_z = γ                   C11 + C33 + 2·C13
+#   xy_xz        γ_xy = γ_xz = γ                 C66 + C44 + 2·C14   (C56 = C14)
+#   xy_xz_minus  γ_xy = γ, γ_xz = −γ             C66 + C44 − 2·C14
+# C14 = (M(xy_xz) − M(xy_xz_minus)) / 4, so its sign comes out for the crystal as `bulk_cell`
+# builds it. M(xy_xz) + M(xy_xz_minus) = 2·(C66 + C44) is a check against the xy and xz fits.
+FULL_STIFFNESS_KINDS = ("xx", "zz", "xx_zz", "xy_xz", "xy_xz_minus")
+
+# tetragonal: x by 1 + γ, y by 1 − γ (E/V = (C11 − C12)·γ², cubic cells)
+STRAIN_KINDS = ("xy", "xz", "tetragonal", *FULL_STIFFNESS_KINDS)
 
 
 @dataclass
@@ -74,10 +93,12 @@ class ElasticResult:
     c44_GPa: float
     volume_A3: float                   # of the cell the energies belong to
     n_atoms: int
+    n_layers: int                      # layers along z in the cell (see `stacking_periods`)
     strains: list[float] = field(default_factory=list)
-    energies_eV: dict[str, list[float]] = field(default_factory=dict)   # "xy"/"xz" → E(γ) − E(0)
+    energies_eV: dict[str, list[float]] = field(default_factory=dict)   # strain kind → E(γ) − E(0)
     fit_residual: dict[str, float] = field(default_factory=dict)        # relative rms of the polynomial fit
     aspect_check: float = 0.0          # ly / (√3·lx) − 1 of the relaxed cell (0 for a hexagonal lattice)
+    stiffness_GPa: dict[str, float] | None = None   # c11, c13, c14, c33, c44, c66 with full_stiffness (task 5d)
 
     @property
     def anisotropy(self) -> float:
@@ -85,14 +106,41 @@ class ElasticResult:
         return (self.c66_GPa / self.c44_GPa) ** 0.5
 
 
-def bulk_cell(material: Material, a_A: float, d_A: float, repeat_xy: int) -> Atoms:
-    """Periodic bulk of one stacking period (2 layers for 2H and Bernal, 3 bilayers for ABC
-    diamond), built from ``Material.layer_basis()`` and the material's stacking, in the
+def interlayer_cutoff(ff: ForceField) -> float | None:
+    """Cutoff (Å) of the interlayer term: the first number of its ``pair_style_args``
+    (KC and ILP); None without an interlayer term."""
+    if ff.interlayer is None:
+        return None
+    try:
+        return float(ff.interlayer.pair_style_args.split()[0])
+    except (IndexError, ValueError):
+        raise ValueError(f"force field '{ff.name}': the interlayer pair_style_args must start with the cutoff "
+                         f"in Å, got {ff.interlayer.pair_style_args!r}") from None
+
+
+def stacking_periods(material: Material, ff: ForceField, d_A: float, margin_A: float = 1.0) -> int:
+    """Stacking periods the bulk cell needs along z. Without an interlayer term: 1. With one:
+    the fewest for which a layer's closest atoms to its own periodic image (cell height minus
+    the layer's thickness) stay beyond the cutoff by `margin_A`, which covers the change in
+    cell height during the relaxation."""
+    cutoff = interlayer_cutoff(ff)
+    if cutoff is None:
+        return 1
+    heights = [atom.z_A for atom in material.layer_basis()]
+    needed = cutoff + margin_A + max(heights) - min(heights)
+    return max(1, math.ceil(needed / (len(material.stacking_period()) * d_A)))
+
+
+def bulk_cell(material: Material, a_A: float, d_A: float, repeat_xy: int, periods: int = 1) -> Atoms:
+    """Periodic bulk of `periods` stacking periods (2 layers each for 2H and Bernal, 3 bilayers
+    for ABC diamond), built from ``Material.layer_basis()`` and the material's stacking, in the
     rectangular a × √3·a cell (two lattice points), repeated `repeat_xy` times in x and y.
-    Rectangular so the xy tilt starts at zero and a shear never runs into LAMMPS' tilt limit.
-    No termination; contract tags set with n_bottom = layers per period, n_top = 0."""
-    n_period = len(material.stacking_period())
-    sequence = stacking_sequence(n_period, 0, material.stacking)
+    Every layer gets its own ``layer`` index, hence its own molecule ID; use `stacking_periods`
+    for a force field with an interlayer term. Rectangular so the xy tilt starts at zero and a
+    shear never runs into LAMMPS' tilt limit. No termination; contract tags set with
+    n_bottom = layers in the cell, n_top = 0."""
+    n_layers = periods * len(material.stacking_period())
+    sequence = stacking_sequence(n_layers, 0, material.stacking)
     basis = lattice_vectors(a_A)
     points = np.array([[0.0, 0.0], basis[1]])
     atom_basis = material.layer_basis()
@@ -109,14 +157,14 @@ def bulk_cell(material: Material, a_A: float, d_A: float, repeat_xy: int) -> Ato
                 layers.append(index)
                 sublayers.append(atom.sublayer)
 
-    cell = np.diag([a_A, math.sqrt(3) * a_A, n_period * d_A])
+    cell = np.diag([a_A, math.sqrt(3) * a_A, n_layers * d_A])
     atoms = Atoms(symbols=symbols, positions=positions, cell=cell, pbc=True)
     atoms.set_array(LAYER, np.array(layers, dtype=int))
     atoms.set_array(BLOCK, np.zeros(len(atoms), dtype=int))
     atoms.set_array(SUBLAYER, np.array(sublayers, dtype=int))
     atoms = atoms.repeat((repeat_xy, repeat_xy, 1))
     atoms.wrap()
-    return finalize_structure(atoms, material=material.name, n_bottom=n_period, n_top=0, interface="none",
+    return finalize_structure(atoms, material=material.name, n_bottom=n_layers, n_top=0, interface="none",
                               theta_requested=0.0, theta_actual=0.0, m=0, r=0, a_used=float(a_A))
 
 
@@ -152,19 +200,24 @@ def strain_script(ff: ForceField, pair_lines: list[str], data_file: str, kinds: 
     lines += ['print           "EQ_CELL $(lx:%.12f) $(ly:%.12f) $(lz:%.12f) $(xy:%.12f) $(xz:%.12f) $(yz:%.12f) $(vol:%.12f)"',
               'print           "EQ_ENERGY $(pe:%.12f)"']
 
-    reset = ("change_box      all x final ${xlo0} ${xhi0} y final ${ylo0} ${yhi0} "
+    reset = ("change_box      all x final ${xlo0} ${xhi0} y final ${ylo0} ${yhi0} z final ${zlo0} ${zhi0} "
              "xy final ${xy0} xz final ${xz0} yz final ${yz0} remap units box")
     for kind in kinds:
         if kind not in STRAIN_KINDS:
             raise ValueError(f"unknown strain kind {kind!r} (known: {STRAIN_KINDS})")
         for strain in strains:
-            if kind == "xy":
-                change = f"xy final $(v_xy0 + {strain!r}*v_ly0)"
-            elif kind == "xz":
-                change = f"xz final $(v_xz0 + {strain!r}*v_lz0)"
-            else:
-                change = (f"x final ${{xlo0}} $(v_xlo0 + v_lx0*(1 + {strain!r})) "
-                          f"y final ${{ylo0}} $(v_ylo0 + v_ly0*(1 - {strain!r}))")
+            stretch = {axis: f"{axis} final ${{{axis}lo0}} $(v_{axis}lo0 + v_l{axis}0*(1 + {strain!r}))" for axis in "xz"}
+            tilt_xy = f"xy final $(v_xy0 + {strain!r}*v_ly0)"
+            change = {
+                "xy": tilt_xy,
+                "xz": f"xz final $(v_xz0 + {strain!r}*v_lz0)",
+                "xx": stretch["x"],
+                "zz": stretch["z"],
+                "xx_zz": f"{stretch['x']} {stretch['z']}",
+                "xy_xz": f"{tilt_xy} xz final $(v_xz0 + {strain!r}*v_lz0)",
+                "xy_xz_minus": f"{tilt_xy} xz final $(v_xz0 - {strain!r}*v_lz0)",
+                "tetragonal": f"{stretch['x']} y final ${{ylo0}} $(v_ylo0 + v_ly0*(1 - {strain!r}))",
+            }[kind]
             lines += [reset, f"change_box      all {change} remap units box", minimize,
                       f'print           "STRAIN_ENERGY {kind} {strain!r} $(pe:%.12f)"']
         lines += [reset, minimize]
@@ -222,19 +275,43 @@ def fit_shear_modulus(strains: list[float], energies_eV: list[float], volume_A3:
     return float(modulus), residual
 
 
+def full_stiffness(moduli_GPa: dict[str, float], tol: float = 0.01) -> dict[str, float]:
+    """{"xy", "xz", *FULL_STIFFNESS_KINDS} → fitted M (GPa) to {"c11", "c13", "c14", "c33",
+    "c44", "c66"}, using the table at FULL_STIFFNESS_KINDS. Raises if
+    M(xy_xz) + M(xy_xz_minus) differs from 2·(C66 + C44) by more than `tol` (relative)."""
+    m = moduli_GPa
+    combined, separate = m["xy_xz"] + m["xy_xz_minus"], 2 * (m["xy"] + m["xz"])
+    if abs(combined / separate - 1) > tol:
+        raise ValueError(f"the combined shears are inconsistent: M(xy_xz) + M(xy_xz_minus) = {combined:.2f} GPa, "
+                         f"but 2·(C66 + C44) = {separate:.2f} GPa")
+    return {"c11": m["xx"], "c13": (m["xx_zz"] - m["xx"] - m["zz"]) / 2,
+            "c14": (m["xy_xz"] - m["xy_xz_minus"]) / 4,
+            "c33": m["zz"], "c44": m["xz"], "c66": m["xy"]}
+
+
 def run(cfg: ElasticConfig, site: Site, workdir: Path) -> ElasticResult:
-    """bulk_cell at the material's experimental a and d → `run_strains` (cell relaxed to zero
-    stress, then xy and xz shears) → `fit_shear_modulus` for C66 and C44."""
+    """bulk_cell at the material's experimental a and d, tall enough for the interlayer cutoff
+    (`stacking_periods`) → `run_strains` (cell relaxed to zero stress, then xy and xz shears)
+    → `fit_shear_modulus` for C66 and C44; with ``cfg.full_stiffness`` also the
+    FULL_STIFFNESS_KINDS strains → `full_stiffness`. Raises if the relaxed cell ends up too
+    short for the cutoff."""
+    kinds = ["xy", "xz", *(FULL_STIFFNESS_KINDS if cfg.full_stiffness else ())]
     material = load_material(cfg.material)
     ff = load_forcefield(cfg.forcefield)
     check_lammps_build(ff, site)
-    atoms = bulk_cell(material, material.a_A, material.d_interlayer_A, cfg.repeat_xy)
-    output = run_strains(atoms, ff, site, workdir, ["xy", "xz"], cfg.strains, cfg.ftol_eV_per_A, cfg.n_procs)
+    periods = stacking_periods(material, ff, material.d_interlayer_A)
+    atoms = bulk_cell(material, material.a_A, material.d_interlayer_A, cfg.repeat_xy, periods)
+    output = run_strains(atoms, ff, site, workdir, kinds, cfg.strains, cfg.ftol_eV_per_A, cfg.n_procs)
 
     cell = output["cell"]
-    n_period = int(atoms.info["n_bottom"])
+    n_layers = int(atoms.info["n_bottom"])
+    d_A = cell["lz"] / n_layers
+    if stacking_periods(material, ff, d_A, margin_A=0.0) > periods:
+        raise RuntimeError(f"the relaxed bulk cell is only {cell['lz']:.2f} Å high: layers are within the "
+                           f"{interlayer_cutoff(ff)} Å interlayer cutoff of their own periodic images, "
+                           f"whose interaction the potential skips (same molecule ID)")
     curves, moduli, residuals = {}, {}, {}
-    for kind in ("xy", "xz"):
+    for kind in kinds:
         series = output["energies"][kind]
         energies = [series[strain] for strain in cfg.strains]
         reference = series.get(0.0, output["energy_eV"])
@@ -242,9 +319,10 @@ def run(cfg: ElasticConfig, site: Site, workdir: Path) -> ElasticResult:
         moduli[kind], residuals[kind] = fit_shear_modulus(cfg.strains, energies, cell["vol"])
     return ElasticResult(
         a_A=cell["lx"] / cfg.repeat_xy,
-        d_A=cell["lz"] / n_period,
+        d_A=d_A,
         c66_GPa=moduli["xy"], c44_GPa=moduli["xz"],
-        volume_A3=cell["vol"], n_atoms=len(atoms), strains=list(cfg.strains),
+        volume_A3=cell["vol"], n_atoms=len(atoms), n_layers=n_layers, strains=list(cfg.strains),
         energies_eV=curves, fit_residual=residuals,
         aspect_check=cell["ly"] / (math.sqrt(3) * cell["lx"]) - 1.0,
+        stiffness_GPa=full_stiffness(moduli) if cfg.full_stiffness else None,
     )

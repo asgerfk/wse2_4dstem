@@ -7,6 +7,6 @@ samples: 60
 w_floor: 0.01
 prediction: both
 cases:
-  - {label: "WSe2 6+6 1°", group: WSe2, groundtruth: groundtruth/par_6p6_1deg_20261116-082522,       elastic: ../wse2_4dstem/data/elastic/wse2_20261128-102931}
-  - {label: "WSe2 6+6 2°", group: WSe2, groundtruth: groundtruth/par_6p6_2deg_sub0p2_20261121-234916, elastic: ../wse2_4dstem/data/elastic/wse2_20261128-102931}
-  - {label: "WSe2 6+6 3°", group: WSe2, groundtruth: groundtruth/par_6p6_3deg_sub0p2_20261121-235111, elastic: ../wse2_4dstem/data/elastic/wse2_20261128-102931}
+  - {label: "WSe2 6+6 1°", group: WSe2, groundtruth: groundtruth/par_6p6_1deg_20261116-082522,       elastic: ../wse2_4dstem/data/elastic/wse2_20261129-124117}
+  - {label: "WSe2 6+6 2°", group: WSe2, groundtruth: groundtruth/par_6p6_2deg_sub0p2_20261121-234916, elastic: ../wse2_4dstem/data/elastic/wse2_20261129-124117}
+  - {label: "WSe2 6+6 3°", group: WSe2, groundtruth: groundtruth/par_6p6_3deg_sub0p2_20261121-235111, elastic: ../wse2_4dstem/data/elastic/wse2_20261129-124117}

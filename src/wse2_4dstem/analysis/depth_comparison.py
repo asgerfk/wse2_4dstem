@@ -50,6 +50,8 @@ class DepthComparisonConfig:
     samples: int = 60                  # grid per cell edge for the projections (as in 4c)
     w_floor: float = 0.01              # log fit uses layers with w ≥ this (below it, noise dominates)
     prediction: Literal["first_harmonic", "spectral", "both"] = "both"
+    anisotropic: bool = False          # task 5d: also predict with the full stiffness (C14) → "predicted_anisotropic";
+                                       # every case then needs a 5b run with full_stiffness: true
 
     def __post_init__(self) -> None:
         self.cases = [case if isinstance(case, DepthCase) else from_dict(DepthCase, case, where=f"cases[{index}].")
@@ -171,10 +173,13 @@ def measure_case(case: DepthCase, cfg: DepthComparisonConfig, base: Path) -> dic
     "n_top", "interface", "depth_source", "elastic", "blocks": {"bottom"|"top": {"w",
     "explained", "depth_layers", "depth_A", "depth_over_L", "decay_one_step_layers",
     "decay_one_step_A", "decay_fit_layers", "decay_fit_A", "interface_rms_A",
-    "interface_twist_std_deg", "predicted_first_harmonic", "predicted_spectral"}}}.
+    "interface_twist_std_deg", "predicted_first_harmonic", "predicted_spectral"}}}; with
+    ``cfg.anisotropic`` each block also has "predicted_anisotropic" (full stiffness with C14,
+    `anisotropic_depth`), and the case needs a 5b run with ``stiffness_GPa``.
 
     Depth in Å from 2c's ``layer_heights_A`` when present; otherwise j × the elastic d (if
     given) or the material's d_interlayer_A, recorded in ``depth_source``."""
+    from wse2_4dstem.analysis import anisotropic_depth as ad
     from wse2_4dstem.analysis.bragg_library import depth_weights_from_groundtruth
     from wse2_4dstem.groundtruth.fields import load_maps
     from wse2_4dstem.materials import load_material
@@ -191,6 +196,11 @@ def measure_case(case: DepthCase, cfg: DepthComparisonConfig, base: Path) -> dic
     elastic = None
     if case.elastic:
         elastic = json.loads(_resolve(case.elastic, base, "summary.json").read_text(encoding="utf-8"))
+    stiffness = None
+    if cfg.anisotropic:
+        if elastic is None:
+            raise ValueError(f"case '{case.label}': anisotropic: true needs an elastic run (5b, full_stiffness: true)")
+        stiffness = ad.TrigonalStiffness.from_summary(elastic)
 
     heights = maps.meta.get("layer_heights_A")
     layers = list(maps.meta["layers"])
@@ -238,6 +248,10 @@ def measure_case(case: DepthCase, cfg: DepthComparisonConfig, base: Path) -> dic
             if cfg.prediction in ("spectral", "both"):
                 block["predicted_spectral"] = predicted_profile(
                     *args, *interface_spectrum(maps, order[0], cfg.samples)).tolist()
+        if stiffness is not None:
+            block["predicted_anisotropic"] = ad.predicted_profile(
+                stiffness, *ad.interface_harmonics(maps, order[0], cfg.samples), float(elastic["d_A"]),
+                len(order), *ad.block_frame(info, name), name).tolist()
         blocks[name] = block
 
     return {"label": case.label, "group": case.group or material, "material": material,

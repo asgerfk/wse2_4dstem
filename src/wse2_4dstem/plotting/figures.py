@@ -353,11 +353,14 @@ def _thickest_per_angle(cases: list[dict]) -> list[dict]:
 
 def depth_comparison(summary: dict, run: "Run") -> None:
     """Task 5c figures from `analysis.depth_comparison.compare` (bottom block of each case;
-    the blocks of an N+N stack of one material are equal by symmetry):
+    the blocks of a free N+N stack of one material should be equal by symmetry, but 2c follows
+    sublayer 1, which is not the matching atom in both blocks of graphite and diamond; there w1
+    differs by up to 7 %, see `analysis.anisotropic_depth`):
 
     depth_profiles.png   w against depth in Å (top row) and in moiré periods z/L (bottom row),
                          one column per group, colour by θ (the thickest stack per θ);
-                         measured as markers, prediction (spectral, else first harmonic) dashed
+                         measured as markers, prediction (spectral, else first harmonic) dashed;
+                         task 5d prediction with C14 (predicted_anisotropic) dotted, where a case has it
     decay_vs_theta.png   fitted decay length (Å) against θ per group, with the semi-infinite
                          first-harmonic prediction as a line
     interface.png        interface rms reconstruction and local-twist spread / θ against θ
@@ -391,6 +394,8 @@ def depth_comparison(summary: dict, run: "Run") -> None:
                 prediction = block.get("predicted_spectral") or block.get("predicted_first_harmonic")
                 if prediction:
                     axis.plot(depth, prediction, "--", color=colour, linewidth=1.0)
+                if block.get("predicted_anisotropic"):
+                    axis.plot(depth, block["predicted_anisotropic"], ":", color=colour, linewidth=1.4)
             axis.set_yscale("log")
             axis.set_ylim(1e-3, 1.5)
             axis.set_xlabel(label)
@@ -399,8 +404,9 @@ def depth_comparison(summary: dict, run: "Run") -> None:
             if column == 0:
                 axis.set_ylabel("w")
         axes[0, column].legend(fontsize=6, title="θ", title_fontsize=6)
-    fig.suptitle("depth below the interface layer: markers relaxed, dashed elastic prediction",
-                 fontsize=7, color="#52514e")
+    with_c14 = any(block.get("predicted_anisotropic") for case in shown for block in case["blocks"].values())
+    fig.suptitle("depth below the interface layer: markers relaxed, dashed elastic prediction"
+                 + (", dotted with C14" if with_c14 else ""), fontsize=7, color="#52514e")
     _close(fig, run.path("depth_profiles.png"))
 
     # --- decay length against θ: one-step −d/ln w₁, measured vs the same from the predicted
