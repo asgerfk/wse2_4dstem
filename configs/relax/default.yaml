@@ -4,6 +4,7 @@ structure: ""
 forcefield: swmod_ilp_wse2
 protocol:
   min_styles: [fire, cg]
+  fire_tmax: null
   etol: 0.0
   ftol_eV_per_A: 1.0e-4
   maxiter: 100000

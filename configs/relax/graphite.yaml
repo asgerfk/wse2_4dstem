@@ -1,3 +1,5 @@
 # Task 5: relax twisted graphite. Set the input with --set structure=<02a structure.extxyz>
 extends: relax/default.yaml
 forcefield: rebo_ilp_graphite
+protocol:
+  fire_tmax: 3      # 6+6 at 5.09°: 432 FIRE steps instead of 12902 with the default 10, same energy

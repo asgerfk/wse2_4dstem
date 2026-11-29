@@ -73,6 +73,22 @@ def test_single_layer_omits_the_substyle_index(forcefield):
     assert intra.split()[4].endswith(forcefield.intralayer.params_file.split("/")[-1])
 
 
+def test_fire_tmax_caps_only_the_fire_stage():
+    args = (["pair_style none"], "structure.data", "relaxed.dump")
+    assert "min_modify" not in input_script(RelaxProtocol(), *args)        # default: LAMMPS' own cap
+    lines = input_script(RelaxProtocol(fire_tmax=3), *args).splitlines()
+    fire = lines.index("min_style       fire")
+    assert lines[fire + 1].split() == ["min_modify", "tmax", "3"]
+    assert lines[fire + 2].startswith("minimize")
+    assert sum(line.startswith("min_modify") for line in lines) == 1
+
+
+def test_dumps_keep_full_precision():
+    script = input_script(RelaxProtocol(dump_every=500), ["pair_style none"], "structure.data", "relaxed.dump")
+    assert "dump_modify     traj sort id format float %.10g" in script
+    assert "relaxed.dump id type x y z modify sort id format float %.10g" in script
+
+
 def test_input_script_contains_minimisation_sequence():
     protocol = RelaxProtocol(min_styles=["fire", "cg"], ftol_eV_per_A=1e-4,
                              anneal=AnnealConfig(temperature_K=50, steps=100))

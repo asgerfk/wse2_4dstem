@@ -14,6 +14,7 @@ class AnnealConfig:
     seed: int = 1
 
 
+DUMP_FLOAT_FORMAT = "%.10g"           # LAMMPS' default %g rounds coordinates ≥ 100 Å to 0.001 Å
 J_PER_M2_TO_EV_PER_A2 = 0.062415      # 1 J/m² in eV/Å²
 
 
@@ -68,6 +69,9 @@ def substrate_lines(substrate: SubstrateConfig, contact_types: list[int], z_cont
 @dataclass
 class RelaxProtocol:
     min_styles: list[str] = field(default_factory=lambda: ["fire", "cg"])  # run in sequence
+    fire_tmax: float | None = None     # cap on FIRE's timestep, in units of the LAMMPS timestep (1 fs unless
+                                       # `anneal` sets another); None → LAMMPS default (10). Carbon needs ≤ 4:
+                                       # at 5 and 10 FIRE took about 7 times as many steps (2+2 graphite, 5°)
     etol: float = 0.0
     ftol_eV_per_A: float = 1e-4
     maxiter: int = 100_000
@@ -127,12 +131,16 @@ def input_script(protocol: RelaxProtocol, pair_lines: list[str], data_file: str,
         ]
 
     if protocol.dump_every:
-        lines.append(f"dump            traj all custom {protocol.dump_every} traj.lammpstrj id type x y z")
+        lines += [f"dump            traj all custom {protocol.dump_every} traj.lammpstrj id type x y z",
+                  f"dump_modify     traj sort id format float {DUMP_FLOAT_FORMAT}"]
 
     minimize = (f"minimize        {protocol.etol} {protocol.ftol_eV_per_A} "
                 f"{protocol.maxiter} {protocol.maxeval}")
     for style in protocol.min_styles:
-        lines += [f"min_style       {style}", minimize]
+        lines.append(f"min_style       {style}")
+        if style == "fire" and protocol.fire_tmax is not None:
+            lines.append(f"min_modify      tmax {protocol.fire_tmax}")
+        lines.append(minimize)
 
     if not protocol.fix_inplane_cell:
         # z keeps its vacuum; box/relax needs a line-search minimiser (cg), not fire. The cell
@@ -158,6 +166,7 @@ def input_script(protocol: RelaxProtocol, pair_lines: list[str], data_file: str,
         'print           "FINAL_ENERGY ${efinal}"',
         'print           "FINAL_FMAX ${fmaxfinal}"',
         'print           "FINAL_STRESS ${pxxfinal} ${pyyfinal} ${pxyfinal} ${lzfinal}"',
-        f"write_dump      all custom {dump_file} id type x y z modify sort id",
+        f"write_dump      all custom {dump_file} id type x y z modify sort id "
+        f"format float {DUMP_FLOAT_FORMAT}",
     ]
     return "\n".join(lines) + "\n"
