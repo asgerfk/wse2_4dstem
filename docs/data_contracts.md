@@ -86,6 +86,16 @@ also holds the depth profile and the fraction of positions whose d left the d bo
 model, each reference's comparison has `residual_at_reference` and `residual_at_rigid`: the
 model's residual at that U with only the per-disk linear parameters refitted.
 
+With `origin.mode: search` (only for depth libraries whose weights fade) the file also holds
+`origin_A`, (2,) Å, structure frame: the constant U₀ added to the rigid registry, chosen by the
+fit residual alone. `u` and `u_structure` include U₀ (`u` after the usual frame change),
+`u_rigid_structure` does not, so in the structure frame the reconstruction is
+d = U − U_rigid − U₀. `meta` gets `fit.origin`: U₀, the residuals at U₀ and at U₀ = 0,
+`runner_up_ratio` (lowest over second-lowest residual of the full fits at the starts, near 1 =
+ambiguous) and the number of fits. The absolute comparison includes U₀, and the two
+`residual_at_*` values are taken at that U + U₀. Files with a fixed origin do not change, so
+the schema version stays 1.
+
 ## 5. Bragg-beam library (`library.npz`) — `library_schema_version = 2`
 
 Written by `wse2_4dstem.analysis.bragg_library.save_library` (task 4c), read by `load_library`

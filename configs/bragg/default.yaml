@@ -16,3 +16,9 @@ smoothness: 0.3            # penalty towards the neighbour mean (units of the mi
 noise:                     # shot noise on the disk integrals (experiment design)
   dose_e: null             # electrons per probe position; null → noise-free
   seed: 0
+origin:                    # constant offset U0 of the rigid registry (depth libraries only)
+  mode: fixed              # fixed (U0 = 0) | search (lowest fit residual; bragg/free_origin.yaml)
+  coarse_step_A: 0.4       # whole-cell scan, no fits
+  n_starts: 4              # its lowest minima that get a full fit
+  refine_step_A: 0.1       # first step of the refinement, with full fits
+  tolerance_A: 0.01        # halve that step until it is below this

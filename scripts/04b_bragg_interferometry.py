@@ -29,6 +29,11 @@ def main(argv: list[str] | None = None) -> None:
     print(f"[4b] {fit['iterations']} iterations, residual {fit['residual_rms']:.3f} (relative), "
           f"disk/background {min(d['disk_over_background'] for d in summary['disks']):.1f}"
           f"–{max(d['disk_over_background'] for d in summary['disks']):.1f}")
+    if "origin" in fit:
+        origin = fit["origin"]
+        print(f"[4b] free origin U₀ = ({origin['origin_A'][0]:+.3f}, {origin['origin_A'][1]:+.3f}) Å, residual "
+              f"{origin['residual_rms']:.3f} (U₀ = 0: {origin['residual_rms_fixed']:.3f}), runner-up "
+              f"ratio {origin['runner_up_ratio']:.2f}, {origin['n_fits']} fits; judge the aligned errors")
     for name, numbers in summary.get("comparison", {}).items():
         ratio = numbers["error_over_reconstruction"]
         print(f"[4b] vs 2c {name}: |U − U_2c| rms {numbers['rms_A']:.3f} Å "

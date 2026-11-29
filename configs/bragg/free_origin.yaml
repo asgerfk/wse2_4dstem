@@ -1,0 +1,8 @@
+# 4b with a depth library and a free origin of the rigid registry: for measured data, or for a
+# scan whose tilt differs a little from the library's. Judge the aligned errors, not the
+# absolute ones. Needs a depth library whose weights fade (not 1+1).
+#   --set run=<4a run directory> --set library=<4c depth library> [--set groundtruth=<2c npz>]
+extends: bragg/default.yaml
+model: library
+origin:
+  mode: search

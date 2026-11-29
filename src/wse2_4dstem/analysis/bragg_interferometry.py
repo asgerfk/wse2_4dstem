@@ -38,6 +38,17 @@ Gauge: with free B_g, C_g a constant shift U → U + U₀ and the sign U → −
 change no g_t·U by more than an integer). `align_to_reference` fits those away before comparing;
 for measured data the rigid-twist start fixes the sign and the AA sites fix the shift.
 
+Free origin (`origin.mode: search`, depth libraries only). A depth library fixes the rigid registry V = R⁻¹U_rigid(r) of the blocks and fits only the
+reconstruction d. So d has to absorb an unknown origin of the scan (measured data) or much of
+the effect of an unknown specimen tilt: for 6+6 at 200 kV without SiNx, the aligned
+error/reconstruction was 0.26 untilted and 0.56 at 2 mrad tilt with the untilted library
+(2026-11-29; 0.28 with a free origin). `search_origin` adds one constant U₀ to the rigid
+registry, U_rigid(r) + U₀, and picks it by the fit residual alone. U₀ moves whole blocks while
+d fades with depth, so the two can be told apart only if some layer's weight differs from 1
+(never in 1+1).
+Tilt and origin are nearly interchangeable (~0.05–0.06 Å of U₀ per mrad for 6+6 at 2°). So with
+a free origin, judge the reconstruction map, not the absolute registry, unless the tilt is known.
+
 Frames: g, scan positions and the fitted U live in the 4a frame; `to_structure` (the same linear
 map as `moire.to_structure_frame`: mirror y if flipped, then rotate) takes points and vectors to
 the structure frame of the 2c maps, `to_scan_frame` back.
@@ -54,6 +65,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from wse2_4dstem.groundtruth.fields import GroundTruthMaps
     from wse2_4dstem.runs import Run
 
@@ -71,6 +84,27 @@ class NoiseConfig:
     exact and needs no noisy patterns. Off by default: simulations are noise-free."""
     dose_e: float | None = None        # electrons per probe position; None → no noise
     seed: int = 0
+
+
+ORIGIN_MODES = ("fixed", "search")
+ORIGIN_MIN_FADE = 0.05                 # some depth weight must differ from 1 by more than this
+                                       # for U₀ to be separable from the mean of d (PROVISIONAL)
+ORIGIN_AMBIGUOUS = 0.8                 # warn if `runner_up_ratio` is above this (PROVISIONAL;
+                                       # ≤ 0.46 in six searches on stored 6+6 scans,
+                                       # 0.57–0.61 in the abTEM 2+2 test case)
+
+
+@dataclass
+class OriginConfig:
+    """Constant offset U₀ of the rigid registry (depth libraries only; `search_origin`)."""
+    mode: str = "fixed"                # "fixed": U₀ = 0, the absolute rigid twist (simulations) |
+                                       # "search": the U₀ with the lowest fit residual
+    coarse_step_A: float = 0.4         # largest step along each lattice vector of the whole-cell
+                                       # scan: must find every minimum, not rank them
+    n_starts: int = 4                  # lowest minima of that scan that get a full fit. The
+                                       # lowest one alone can be wrong (`search_origin`)
+    refine_step_A: float = 0.1         # first step of the refinement with full fits
+    tolerance_A: float = 0.01          # the refinement halves its step until it is below this
 
 
 @dataclass
@@ -93,6 +127,7 @@ class BraggInterferometryConfig:
                                        # misfit's mean curvature; 0 → each position independent
                                        # (cos2 needs ~0.3 to stay on one ±U branch; 2026-11-21 scan)
     noise: NoiseConfig = field(default_factory=NoiseConfig)
+    origin: OriginConfig = field(default_factory=OriginConfig)
 
 
 @dataclass
@@ -123,6 +158,19 @@ class FitResult:
     params: np.ndarray                 # (n_disks, 3) A, B, C (intensities normalised per disk)
     residual: np.ndarray               # (nx, ny) rms model − data over disks, relative to <I>
     history: list[float]               # rms change of U per iteration
+
+
+@dataclass
+class OriginResult:
+    origin_A: np.ndarray               # (2,) U₀, structure frame, reduced to the cell around 0
+    fit: FitResult                     # the fit at U₀ (its u includes U₀)
+    model: DiskModel                   # the model at U₀ (V = R⁻¹(U_rigid + U₀))
+    residual_rms: float                # residual of `fit`
+    residual_rms_fixed: float          # residual of the ordinary fit at U₀ = 0
+    runner_up_ratio: float             # full fits at the starts: lowest / second-lowest residual
+                                       # (near 1 = ambiguous; 0 if there is only one start)
+    coarse: np.ndarray                 # (m, 3) U₀x, U₀y, residual of the coarse scan
+    fits: np.ndarray                   # (k, 3) the same for every full fit, in the order run
 
 
 # --- frames and lattices -----------------------------------------------------------------------
@@ -532,6 +580,187 @@ def fit_displacement(intensities: np.ndarray, model: "DiskModel | np.ndarray", u
     return best[1]
 
 
+# --- free origin of the rigid registry -----------------------------------------------------------
+
+def check_origin(origin: OriginConfig, model: str, depth: dict[str, Any] | None) -> None:
+    """Raise ValueError for an unknown mode, or if mode "search" cannot work.
+
+    "search" needs model "library" and a depth library (`depth` = its meta["depth"], else None)
+    in which some layer's weight differs from 1 by more than ORIGIN_MIN_FADE. If every weight
+    is 1 (always in 1+1), U₀ and the mean of d are the same thing, and a rigid library's U
+    already contains any constant shift. The steps, the tolerance and `n_starts` must be
+    > 0, and the tolerance at most `refine_step_A` (otherwise nothing would be refined)."""
+    if origin.mode not in ORIGIN_MODES:
+        raise ValueError(f"unknown origin.mode {origin.mode!r} (use one of {ORIGIN_MODES})")
+    if origin.mode == "fixed":
+        return
+    for name in ("coarse_step_A", "n_starts", "refine_step_A", "tolerance_A"):
+        if not getattr(origin, name) > 0:
+            raise ValueError(f"origin.{name} must be > 0, got {getattr(origin, name)}")
+    if origin.tolerance_A > origin.refine_step_A:
+        raise ValueError("origin.tolerance_A must not exceed origin.refine_step_A")
+    if model != "library" or depth is None:
+        raise ValueError("origin.mode 'search' needs model 'library' with a depth library (4c, "
+                         "depth.profile ≠ none): otherwise U already contains any constant shift")
+    weights = [float(w) for w in [*depth.get("top", []), *depth.get("bottom", [])]]
+    if not any(abs(w - 1.0) > ORIGIN_MIN_FADE for w in weights):
+        raise ValueError(f"origin.mode 'search' needs depth weights that fade (library: {weights}): "
+                         f"otherwise U₀ cannot be told apart from the mean of d")
+
+
+def origin_grid(lattice: np.ndarray, step_A: float) -> np.ndarray:
+    """(n², 2) candidate U₀ (Å): a uniform n × n grid over one cell of `lattice` (rows), in
+    "ij" order and starting at U₀ = 0, with a step of at most `step_A` along each lattice
+    vector. The model is periodic in the cell, so the grid needs no search range and has no
+    edge."""
+    lattice = np.asarray(lattice, float)
+    n = max(1, math.ceil(float(np.linalg.norm(lattice, axis=1).max()) / step_A - 1e-9))
+    fractions = np.arange(n) / n
+    return np.stack(np.meshgrid(fractions, fractions, indexing="ij"), axis=-1).reshape(-1, 2) @ lattice
+
+
+def _shortest_image(vector: np.ndarray, lattice: np.ndarray) -> np.ndarray:
+    """The shortest of `vector` + lattice vectors (rows; a reduced basis such as ours)."""
+    lattice = np.asarray(lattice, float)
+    fractional = np.asarray(vector, float) @ np.linalg.inv(lattice)
+    fractional = fractional - np.round(fractional)
+    images = [(fractional + [i, j]) @ lattice for i in (0, -1, 1) for j in (0, -1, 1)]
+    return min(images, key=lambda image: float(image @ image))
+
+
+def _local_minima(values: np.ndarray) -> np.ndarray:
+    """Flat indices of the local minima (8 neighbours) of a periodic (n, n) grid, lowest first.
+    Ties go to the lower index, so two equal neighbours count as one minimum."""
+    rank = np.empty(values.size, int)
+    rank[np.argsort(values, axis=None, kind="stable")] = np.arange(values.size)
+    rank = rank.reshape(values.shape)
+    lowest = np.ones(values.shape, bool)
+    for shift in ((i, j) for i in (-1, 0, 1) for j in (-1, 0, 1) if (i, j) != (0, 0)):
+        lowest &= rank <= np.roll(rank, shift, axis=(0, 1))       # equal only to itself (n < 3)
+    minima = np.flatnonzero(lowest)
+    return minima[np.argsort(rank.ravel()[minima])]
+
+
+def scan_origins(intensities: np.ndarray, make_model: Callable[[np.ndarray], DiskModel],
+                 u_rigid: np.ndarray, candidates: np.ndarray) -> np.ndarray:
+    """(m,) `residual_at` of the shifted rigid twist u_rigid + U₀ (so d = 0) for each candidate;
+    U is not fitted. `make_model(rigid (2, P))` builds the model for that rigid registry.
+
+    Cheap (~0.3–0.5 s per candidate for 6+6 on the laptop, ~25 s for a cell at 0.4 Å) but only a
+    first pass: it finds the minima but does not rank them reliably (see `search_origin`)."""
+    residuals = []
+    for candidate in np.asarray(candidates, float):
+        shifted = np.asarray(u_rigid, float) + candidate[:, None, None]
+        residuals.append(residual_at(intensities, make_model(shifted.reshape(2, -1)), shifted))
+    return np.array(residuals)
+
+
+def _compass_search(evaluate: Callable[[np.ndarray], tuple], point: np.ndarray, step: float,
+                    tolerance: float) -> tuple:
+    """Minimise over 2D points: move to the best of the four neighbours at distance `step` while
+    that lowers the score, else halve the step, until it is below `tolerance`.
+    `evaluate(point)` returns (score, point used, …); returns the best such tuple."""
+    best = evaluate(point)
+    while step >= tolerance:
+        neighbours = [evaluate(best[1] + step * np.array(direction))
+                      for direction in ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0))]
+        lowest = min(neighbours, key=lambda entry: entry[0])
+        if lowest[0] < best[0]:
+            best = lowest
+        else:
+            step *= 0.5
+    return best
+
+
+def search_origin(intensities: np.ndarray, make_model: Callable[[np.ndarray], DiskModel],
+                  u_rigid: np.ndarray, cfg: BraggInterferometryConfig) -> OriginResult:
+    """The constant U₀ (2,), structure frame, with the lowest fit residual. Uses the disk
+    intensities only, never the 2c reference. `u_rigid` is (2, nx, ny).
+
+      1. Coarse, without fits: `scan_origins` on `origin_grid(lattice_basis, coarse_step_A)`.
+         Polish each of the `n_starts` lowest local minima (periodic grid) with a compass search
+         on that same d = 0 residual (from half the grid step until below half of
+         `refine_step_A`), and drop those that end within `refine_step_A` of a lower one.
+      2. A full fit at each start. The lowest residual wins; its ratio to the second-lowest is
+         `runner_up_ratio` (warn above ORIGIN_AMBIGUOUS).
+      3. Refine the winner with a compass search on full fits, from `refine_step_A` until below
+         `tolerance_A`.
+      4. Also fit U₀ = 0 (`residual_rms_fixed`). If it beats the refined point, the starts
+         missed the right minimum, so refine from 0 as well.
+
+    Why not just refine the lowest coarse minimum: the d = 0 residual is steep around the
+    right U₀, so its value on the grid depends on how close a grid point happens to be. In the
+    abTEM 2+2 scan at 5° with moved positions (test_bragg_origin) the true minimum is 0.195, but
+    0.283 at the nearest point of the 0.4 Å grid (0.18 Å away), and a wrong minimum 1.6 Å away
+    (0.223) came first; at 0.2 Å the wrong one was still ahead (0.220 vs 0.223). Full fits
+    separated them clearly (0.081 at the true U₀; the wrong minima ≥ 0.141). With the true U₀
+    at 20 random places in the cell, the lowest coarse minimum was in the right basin 6 times;
+    this search found U₀ within 0.013 Å all 20 times (2026-11-29).
+
+    Cost: 25–34 full fits and 2.5–3.5 min per stored 6+6 scan on the laptop (two at a time).
+
+    Each full fit starts from u_rigid + U₀, never from another fit, so a point's result does not
+    depend on the path. Evaluated points are cached. Every U₀ is reduced to its shortest
+    lattice image *before* it is evaluated, so `origin_A` and the U of `fit` always belong together
+    (d = U − U_rigid − U₀). The score is the rms of `FitResult.residual`: the data misfit
+    without the smoothness penalty."""
+    u_rigid = np.asarray(u_rigid, float)
+    lattice = make_model(u_rigid.reshape(2, -1)).lattice_basis
+    settings = cfg.origin
+
+    def cached(function):
+        """evaluate(point) → (score, reduced point, …), each reduced point computed once."""
+        results: dict[tuple[int, int], tuple] = {}
+
+        def evaluate(point: np.ndarray) -> tuple:
+            origin = _shortest_image(point, lattice)
+            key = (round(origin[0] * 1e6), round(origin[1] * 1e6))
+            if key not in results:
+                results[key] = function(origin)
+            return results[key]
+
+        return evaluate, results
+
+    def without_fit(origin: np.ndarray) -> tuple:
+        return float(scan_origins(intensities, make_model, u_rigid, origin[None])[0]), origin
+
+    def with_fit(origin: np.ndarray) -> tuple:
+        start = u_rigid + origin[:, None, None]
+        fit = fit_displacement(intensities, make_model(start.reshape(2, -1)), start, cfg)
+        return float(np.sqrt(np.mean(fit.residual ** 2))), origin, fit
+
+    evaluate_rigid, _ = cached(without_fit)
+    evaluate_fit, fitted = cached(with_fit)
+
+    candidates = origin_grid(lattice, settings.coarse_step_A)
+    coarse = scan_origins(intensities, make_model, u_rigid, candidates)
+    n = math.isqrt(len(candidates))
+    grid_step = float(np.linalg.norm(lattice, axis=1).max()) / n
+    polished = [_compass_search(evaluate_rigid, candidates[index], 0.5 * grid_step, 0.5 * settings.refine_step_A)
+                for index in _local_minima(coarse.reshape(n, n))[:settings.n_starts]]
+    starts: list[np.ndarray] = []
+    for _, origin in sorted(polished, key=lambda entry: entry[0]):
+        if all(np.linalg.norm(_shortest_image(origin - other, lattice)) > settings.refine_step_A
+               for other in starts):
+            starts.append(origin)
+
+    fixed = evaluate_fit(np.zeros(2))
+    at_starts = sorted((evaluate_fit(origin) for origin in starts), key=lambda entry: entry[0])
+    ratio = at_starts[0][0] / at_starts[1][0] if len(at_starts) > 1 else 0.0
+    if ratio > ORIGIN_AMBIGUOUS:
+        warnings.warn(f"the origin is ambiguous: full fits from the two best starts have a "
+                      f"residual ratio of {ratio:.2f}", stacklevel=2)
+    best = _compass_search(evaluate_fit, at_starts[0][1], settings.refine_step_A, settings.tolerance_A)
+    if fixed[0] < best[0]:
+        best = _compass_search(evaluate_fit, np.zeros(2), settings.refine_step_A, settings.tolerance_A)
+    residual, origin, fit = best
+    return OriginResult(origin_A=origin, fit=fit,
+                        model=make_model((u_rigid + origin[:, None, None]).reshape(2, -1)),
+                        residual_rms=residual, residual_rms_fixed=fixed[0], runner_up_ratio=float(ratio),
+                        coarse=np.column_stack([candidates, coarse]),
+                        fits=np.array([[*entry[1], entry[0]] for entry in fitted.values()]))
+
+
 # --- step 5: ground truth and comparison -------------------------------------------------------
 
 def _wrap_into_cell(points: np.ndarray, cell_xy: np.ndarray) -> np.ndarray:
@@ -684,6 +913,13 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
         raise ValueError("model 'library' needs `library` (a 4c run directory or library.npz)")
     if cfg.background not in BACKGROUNDS:
         raise ValueError(f"unknown background {cfg.background!r} (use one of {BACKGROUNDS})")
+    library = None
+    if cfg.model == "library":
+        from wse2_4dstem.analysis.bragg_library import load_library
+
+        library = load_library(cfg.library)
+    check_origin(cfg.origin, cfg.model,
+                 library.meta["depth"] if library is not None and library.has_depth else None)
     scan = load_scan(cfg.run)
     a = lattice_constant(scan.structure_info)
     theta = float(scan.structure_info["theta_actual"])
@@ -697,21 +933,29 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
     rigid_structure = rigid_twist_displacement(xy_structure, theta)           # (2, nx, ny)
     rigid_scan = np.moveaxis(to_scan_frame(np.moveaxis(rigid_structure, 0, -1), scan.frame), -1, 0)
     library_meta = None
+    found: OriginResult | None = None
     if cfg.model == "library":
         # U in the structure frame, from the absolute rigid twist (no free shift or sign)
-        from wse2_4dstem.analysis.bragg_library import (LibraryModel, check_matches, disk_indices,
-                                                         load_library)
+        from wse2_4dstem.analysis.bragg_library import LibraryModel, check_matches, disk_indices
 
-        library = load_library(cfg.library)
         check_matches(library, scan)
         hk = disk_indices(disks.g_structure, a)
         if library.has_depth:
             from wse2_4dstem.analysis.bragg_library import DepthLibraryModel
 
-            model: DiskModel = DepthLibraryModel(library, hk, theta, rigid_structure.reshape(2, -1))
+            def make_model(rigid: np.ndarray) -> DiskModel:
+                return DepthLibraryModel(library, hk, theta, rigid)
+
+            if cfg.origin.mode == "search":
+                found = search_origin(intensity, make_model, rigid_structure, cfg)
+                model: DiskModel = found.model
+                fit = found.fit
+            else:
+                model = make_model(rigid_structure.reshape(2, -1))
+                fit = fit_displacement(intensity, model, rigid_structure, cfg)
         else:
             model = LibraryModel(library, hk, theta)
-        fit = fit_displacement(intensity, model, rigid_structure, cfg)
+            fit = fit_displacement(intensity, model, rigid_structure, cfg)
         u_structure = fit.u
         fit.u = np.moveaxis(to_scan_frame(np.moveaxis(u_structure, 0, -1), scan.frame), -1, 0)
         library_meta = {"path": str(cfg.library), "shifts": int(library.intensity.shape[1]),
@@ -742,7 +986,15 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
         "fit": {"iterations": len(fit.history), "last_change_A": fit.history[-1] if fit.history else None,
                 "residual_rms": float(np.sqrt(np.mean(fit.residual ** 2)))},
     }
-    extra: dict[str, np.ndarray] = {"u_rigid_structure": rigid_structure}
+    extra: dict[str, np.ndarray] = {"u_rigid_structure": rigid_structure}      # without U₀
+    origin = np.zeros(2)
+    if found is not None:
+        origin = found.origin_A
+        extra["origin_A"] = origin
+        summary["fit"]["origin"] = {
+            "origin_A": [float(v) for v in origin], "residual_rms": found.residual_rms,
+            "residual_rms_fixed": found.residual_rms_fixed,
+            "runner_up_ratio": found.runner_up_ratio, "n_fits": len(found.fits)}
     if cfg.groundtruth:
         from wse2_4dstem.groundtruth.fields import load_maps
 
@@ -762,8 +1014,11 @@ def run_analysis(cfg: BraggInterferometryConfig, run: "Run") -> dict[str, Any]:
             # the model's own residual at the reference and at the rigid twist (A, s refitted only):
             # library models take structure-frame U as is; harmonic ones the reference in the fit's
             # gauge (s·U + U₀ ≈ reference → U ≈ s·(reference − U₀)), in the 4a frame
+            # (with a free origin at + U₀, which the model's V contains: without it d would
+            # get a spurious −U₀)
             if cfg.model == "library":
-                at_reference, at_rigid = reference, rigid_structure
+                offset = origin[:, None, None]
+                at_reference, at_rigid = reference + offset, rigid_structure + offset
             else:
                 in_gauge = gauge["sign"] * (reference - np.asarray(gauge["shift_A"])[:, None, None])
                 at_reference = np.moveaxis(to_scan_frame(np.moveaxis(in_gauge, 0, -1), scan.frame), -1, 0)
