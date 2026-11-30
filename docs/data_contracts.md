@@ -138,3 +138,37 @@ twisted runs and the untwisted references (θ = 0, where the two disks of a beam
 
 `summary.json` adds `contrast`: per family, each disk's std/mean over the scan and their mean,
 minimum and maximum. Untwisted 4a summaries record `a_used` and `stacking` in `structure_info`.
+
+## 7. PACBED library (`pacbed_library.npz`) — `pacbed_library_schema_version = 1`
+
+Written by `wse2_4dstem.analysis.pacbed.save_library` (task 6a), read by `load_library`, which refuses
+an incomplete library. Position-averaged patterns of the flake alone (untwisted stack, top block
+shifted by the registry, as in §5), for stacking maps where the disks overlap. Angles are in mrad,
+in the template frame: the structure frame, mirrored like the 4c stack if the flake is turned over,
+then rotated to halfway between the two blocks.
+
+| Key | Meaning |
+|---|---|
+| `intensity` | (s, s, T, T, n) fraction of the incident beam per detector bin, for each registry (as `shifts_fractional`) and tilt node (τ_x, τ_y). NaN = not built yet |
+| `shifts_fractional` | (s, s, 2) registries in lattice coordinates, as in §5 |
+| `tilt_nodes_mrad` | (T,) Chebyshev nodes of each tilt axis |
+| `bin_centres_mrad`, `bin_size_mrad` | (n, 2) and scalar: the square detector bins |
+| `bare_membrane`, `probe_disk` | (n,) bare SiNx (a different random slab than the scan's) and the probe without a sample, at the same α. Both use the same abTEM probe and cell, so their difference is only the SiNx. The templates' own aperture has a sharp edge |
+| `a_A` | lattice constant (Å) |
+| `meta` | JSON string: schema version, source 4a run, structure info, `theta_deg`, energy, α, flipped, potential settings (with the templates' phonon seed), plane heights (`vertical`), config. A build only resumes if all of it matches |
+
+## 8. Stacking map (`stacking_map.npz`) — `stacking_map_schema_version = 1`
+
+Written by `run_stacking_map` (task 6b) from one 4a scan and a §7
+library. One entry per noise seed (S; one entry if noise-free). Windows are the (wx, wy) whole
+n × n groups of neighbouring positions.
+
+| Key | Meaning |
+|---|---|
+| `xy_structure` | (wx, wy, 2) mean position of each window, structure frame |
+| `u` | (S, 2, wx, wy) fitted registry U (Å), structure frame, in the cell around 0; metal over metal = 0 |
+| `tilt_mrad` | (S, 2) one tilt per map, 4a frame |
+| `log_likelihood`, `runner_up_gap` | (S, wx, wy) per electron: the best value, and its lead over the second-best local maximum (after refining both; infinite if there is only one) |
+| `seeds` | (S,) noise seeds; −1 = noise-free |
+| `u_groundtruth` | (2, wx, wy) 2c registry averaged over each window's positions; absent without 2c. Never used in the fit |
+| `meta` | JSON string: schema version, inputs, config, the membrane kernel, `scan` (with SiNx, tilted, approved settings), the scores per seed, and the verdict per rule: true, false or "not decidable"; null where a rule doesn't apply, and everywhere unless all settings are the approved ones. The same as `summary.json`. No scores or verdict without 2c |

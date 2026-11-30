@@ -1,0 +1,26 @@
+# → wse2_4dstem.analysis.pacbed.StackingMapConfig (scripts/06b_stacking_map.py)
+# Stacking map of one 10 mrad scan, and the approved rules. A verdict is only given if everything
+# except the three paths keeps its value here; any other run is extra information.
+#   --set run=<4a run directory> --set library=<06a run directory>
+#   --set groundtruth=<2c run directory>/groundtruth.npz
+run: ""
+library: ""
+groundtruth: ""            # only for scoring; "" → no score
+window: 3                  # n x n neighbouring positions are summed
+dose_e: 10000.0            # electrons per position; null → noise-free (extra information, no verdict)
+seeds: [0, 1, 2, 3, 4]     # one map per seed; every seed must pass
+membrane_blur: null        # null → on if the scan has SiNx
+fit_tilt: true             # one tilt for the whole scan; false → tilt_mrad is fixed
+tilt_mrad: [0.0, 0.0]      # 4a frame: the fixed value, or the start
+registry_grid: 36
+registry_tolerance_A: 0.01
+tilt_grid: 9
+tilt_tolerance_mrad: 0.05
+rules:                     # approved by the user on 2026-11-29, before any result: do not change
+  control_median_error_A: 0.5        # R0 (no SiNx)
+  clear_radius_A: 0.6                # R1 (SiNx): windows whose true registry is this close to AA or a domain
+  min_right: 0.9
+  min_right_each: 0.8
+  max_error_over_reconstruction: 0.5 # R2 (SiNx): "measures relaxation"; "better than rigid" is < 1
+  min_correlation: 0.8
+  tilt_tolerance_mrad: 1.0           # R3 (SiNx, tilted)

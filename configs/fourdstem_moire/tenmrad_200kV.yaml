@@ -1,0 +1,16 @@
+# The 10 mrad scans of task 6 (S1). 10 mrad makes the disks of different orders overlap (from
+# 4.4 mrad at 200 kV), so these scans are for stacking maps (06b), not for 4b.
+#   S2 (no SiNx):  --set membrane.thickness_A=0        (0 keeps the flake turned over, as in S1)
+#   S3 (5 mrad):   --set tilt.angle_mrad=5
+# Always set the structure: --set structure=<02b run>/relaxed.extxyz
+extends: fourdstem_moire/design_200kV.yaml
+probe:
+  semiangle_mrad: 10.0
+scan:
+  step_A: 2.0                    # 48 x 41 positions over one 2 degree moire period
+detector:
+  max_angle_mrad: 60
+  virtual:
+    bf: [0.0, 10.0]
+method: multislice               # exact, and one wave per position (1968) instead of one per beam
+                                 # direction (7644 for PRISM, about 166 GB)
