@@ -54,13 +54,15 @@ constant shift (and a sign) was removed first.
    handles both an unknown origin and a small tilt error (map: ~2 mrad, or ~5 mrad on SiNx).
 5. **Depth depends strongly on the bonding** (side project): the *in-plane* relaxation fades
    within about one layer in graphite at 1° and above, over one or two layers in WSe₂, and over
-   several bilayers in diamond. The *vertical* movement fades more slowly in all three, and in the
-   opposite order: it reaches deepest in graphite and least deep in diamond (at equal moiré
-   period). The elastic model explains both orders (section 5).
+   several bilayers in diamond. The *vertical* movement fades more slowly in all three. In the
+   simulated slabs, graphite clearly keeps the most of it at 1–3°, but WSe₂ and diamond have no
+   clear order. The elastic model explains the in-plane order. For vertical movement, it predicts
+   the opposite order (graphite, WSe₂, diamond) only for **thick blocks** (section 5).
 6. **10 mrad could be useful for a different question: which stacking is where.** In a first
    small simulation *without SiNx*, averaging the patterns of 3×3 scan points identifies the
-   local stacking of 6+6. It has not been shown to measure the relaxation at 2°, and a 5 mrad
-   tilt makes one domain type look like the other.
+   local stacking of 6+6. It has not been shown to measure the relaxation at 2°. Tilt can make
+   one domain type look like the other, but **the first look's 5 mrad numbers aren't reliable**
+   (section 4).
 
 ## What we built
 
@@ -102,8 +104,9 @@ tests were run (296 passed, 1 skipped), plus the LAMMPS tests in `test_carbon` a
   the interface layer of each relaxation and elastic constants from the same force field
   (nothing fitted to the depth profile).
 - **SiNx support (1+1 at 0.5° and 1°).** A free-standing antiparallel bilayer buckles at these
-  angles. The support removes the buckling but changes the in-plane relaxation by only ~2 %, for
-  every adhesion strength we tried (0.1–0.4 J/m²).
+  angles. The support removes the buckling. For every adhesion strength we tried (0.1–0.4 J/m²), it changes
+  the spread of the local twist (in-plane relaxation) by at most 2.2 %. The spread of the gap changes
+  by up to 9 % (antiparallel, 0.5°), and by at most 2 % in the other cases.
 - **Layer spacing (parallel 6+6, 2°).** The W–W spacing is 6.78 Å at the twisted interface and
   6.62 Å elsewhere. Untwisted references give 6.62 Å, so the increase comes from the twist.
 
@@ -124,7 +127,7 @@ about ±0.3:
 | AB′ (antiparallel) | 14.2 | 11.4 | 6.0 | 6.3 |
 | A′B (antiparallel) | 39.6 | 27.0 | 22.2 | 24.0 |
 | AA (parallel, metal over metal) | 38.0 | 28.2 | 24.9 | 26.8 |
-| **AA − AB: what drives parallel relaxation** | **34.4** | **24.9** | **24.9** | **26.9** |
+| **AA − AB: what drives parallel relaxation** | **34.4** | **24.9** | **24.9** | **26.8** |
 
 - **For parallel interfaces, the difference that matters is AA − AB. Ours is 78 % of RPA**, not
   45–70 % (that range compares the antiparallel stackings and parallel AA with 2H). It agrees
@@ -144,16 +147,20 @@ about ±0.3:
 
 ### 2. 80 kV: can 4D-STEM see the buried interface?
 
-- **The signal is there.** At 80 kV and 1–2 mrad, the disk intensities vary by 37–73 % (std/mean)
-  over a moiré cell, in 1+1 and 6+6.
+- **The signal is there.** At 80 kV and 1–2 mrad, the intensities of **whole disks** vary by 37–73 %
+  (std/mean) over a moiré cell, in 1+1 and 6+6. (The overview notebook only uses the area where the two
+  blocks' disks overlap, as the fits do. At 2 mrad without SiNx, that gives family averages of 64–88 %.)
 - **1+1:** Bragg interferometry works. Without SiNx at 2°, the error is 0.11–0.31 and the
   correlation with 2c 0.96–1.00. On SiNx, the error is 0.39–0.47.
 - **6+6:** the simple model fails, and so does a library that moves each block as one piece (0.78
   on SiNx at α = 2 mrad, 2°). Letting the relaxation fade with depth brings the error to 0.43,
   and relaxed plane heights to 0.41 (0.31 without SiNx). The heights also fix the ~10 %
   overestimate of the amplitude.
-- **SiNx hurts thin samples most.** In 1+1 at α = 2 mrad, up to about half of a disk's contrast on
-  SiNx can come from the membrane. 6+6 maps correlate at ≥ 0.98 with and without it.
+- **SiNx hurts thin samples most.** At α = 2 mrad, we compared each disk's map (overlap area) with
+  and without SiNx. The share of the variance in the SiNx map that a straight-line fit to the
+  SiNx-free map doesn't explain (1 − r²) is 33–42 % for {1,0} and 14–28 % for {1,1} in 1+1. In 6+6, it is
+  2–3 % and about 1 %, and the maps correlate at ≥ 0.98. (The earlier "about half of the contrast"
+  wasn't a well-defined share: contrast is a std, and SiNx also changes the mean intensity.)
 - **Open:** in the depth-library fits, the 6+6 error is concentrated where the metal atoms sit on
   top of each other (U ≈ 0). With relaxed heights and no SiNx, these 8.5 % of positions hold
   50–57 % of the squared error. Weak sensitivity there and the varying gap are possible causes;
@@ -289,15 +296,37 @@ best-matching averaged pattern. The templates and test patterns used different p
 - **Phonon noise.** The two domains' averaged patterns are 0.116 apart, against 0.079 for the
   same stacking with another phonon seed. Taking that noise out leaves 0.085, so an ideal 5σ
   separation needs about 3,500 electrons (230 for metal over metal against a domain).
-- **Tilt is the main problem.** Using the untilted templates:
+- **Tilt is a serious problem, but the 5 mrad numbers below aren't reliable** (see the warning
+  after the table). Using the untilted templates:
 
   | Tilt (along one direction) | 3×3: correct | 5×5: correct | What goes wrong |
   |---|---|---|---|
   | 2 mrad | 98 % | 100 % | 4 % of the 1/3 domain is called 2/3 (3×3) |
   | 5 mrad | 63 % | 66 % | 94–99 % of the 1/3 domain is called 2/3; 3–16 % of metal over metal too |
 
-  So the tilt must be known to a few mrad or better, or fitted together with the stacking. Only
-  one tilt direction was tested. Fitting the tilt was not tried.
+  So the tilt must be known, or fitted together with the stacking. These numbers can't show how
+  accurately. The table uses one tilt direction (90° in the crystal frame). Fitting the tilt was not
+  tried.
+
+  **Warning (added 2026-11-30): the 5 mrad numbers and how they depend on direction aren't reliable.**
+  - **A symmetry is broken.** AA and both domains have an exact 3-fold axis and an x → −x mirror (checked
+    for every atomic plane). So tilts along 0° and 60° must give the same result in an accurate calculation
+    with full position averaging and a detector with the same symmetry. In a later check with the same
+    setup (5 mrad, 5×5 windows), domain 1/3 is called 2/3 in 12 % of windows at 0°, but in 100 % at
+    60° and 90°. With templates averaged over their symmetric copies and new random trials, it is
+    0, 93 and 95 %. The control matched the stored 90° pattern to 8·10⁻⁶.
+  - **The cause wasn't tested.** It could be the coarse rectangular grid (1.9 × 2.2 mrad pixels, also used
+    for the incident angles) or having only four phonon configurations in the test patterns.
+  - **Symmetry doesn't make 0° or 60° low-risk.** For a noise-free score, with the averaging and detector
+    above, there is no first-order effect in any direction. The second-order effect is the same in every
+    direction, and can favour one domain. The first term that depends on direction is third order
+    (∝ τ³ sin 3φ): zero at 0° and 60°, with opposite signs at 30° and 90°. It doesn't show how large these effects are at
+    5 mrad. An earlier claim that 60° is low-risk was wrong.
+  - **What still holds:** tilt can mix up the domains. Scan S3 of the realistic test only has one tilt
+    (5 mrad along 60.0°), and R3 fits it, so these error rates don't apply to R3. Neither a pass nor a
+    fail of R3 tells us about other directions. The rules haven't changed.
+  - Scripts and output: `tilt_direction`, `tilt_symmetry` and `tilt_invariants` in
+    `data/notebook_checks_20261130/` (gitignored).
 
 **What this doesn't show.** It tells stackings 0.95 Å apart from each other. It does not show
 that 10 mrad can measure the relaxation at 2° (0.26 Å rms). In the worst case, the phonon noise
@@ -349,21 +378,35 @@ shorter than its 3.33 Å layer spacing, so it comes from interpolating between l
 
 - **This table is about in-plane movement only.** The vertical (z) movement fades more slowly, in all
   three materials. The table shows rms values over the moiré in the bottom block, with each
-  layer's mean removed (2026-11-29; `data/tenmrad_20261129/vertical_decay.py/.txt`):
+  layer's mean removed. **All averages here are over exactly one moiré cell** (recalculated
+  2026-11-30; checked with evenly spaced points, `data/notebook_checks_20261130/one_cell_sampling.py`). The 2c maps cover about 1.5 cells, so the whole-map averages used before
+  (`data/tenmrad_20261129/vertical_decay.txt` and `data/z_relaxation_20261129/z_modes.txt`)
+  counted some areas twice. The differences are small:
 
   | Structure | In-plane / vertical rms at the interface (Å) | Depth where it falls to 1/e, in-plane / vertical | Outermost layer, vertical (interface = 1) |
   |---|---|---|---|
-  | Graphite 6+6, 1° | 0.131 / 0.022 | 2.3 Å / not reached | 0.98 |
-  | Graphite 6+6, 2° | 0.054 / 0.027 | 1.3 Å / not reached | 0.87 |
-  | WSe₂ 6+6, 1° (free-standing) | 0.244 / 0.050 | 9.6 Å / not reached | 0.79 |
-  | WSe₂ 6+6, 2° (on the SiNx wall) | 0.128 / 0.058 | 5.1 Å / 17.9 Å | 0.08 (held by the wall) |
-  | Diamond 48+48, 2° | 0.320 / 0.032 | 8.4 Å / 26.5 Å | 0.01 |
-  | Diamond 24+24, 5° | 0.187 / 0.044 | 3.5 Å / 8.8 Å | 0.002 |
+  | Graphite 6+6, 1° | 0.132 / 0.022 | 2.3 Å / not reached | 0.98 |
+  | Graphite 6+6, 2° | 0.054 / 0.027 | 1.3 Å / not reached | 0.88 |
+  | WSe₂ 6+6, 1° (free-standing) | 0.244 / 0.049 | 9.6 Å / not reached | 0.80 |
+  | WSe₂ 6+6, 2° (on the SiNx wall) | 0.128 / 0.057 | 5.1 Å / 18.0 Å | 0.08 (held by the wall) |
+  | Diamond 48+48, 2° | 0.324 / 0.030 | 8.4 Å / 26.9 Å | 0.01 |
+  | Diamond 24+24, 5° | 0.189 / 0.042 | 3.5 Å / 8.8 Å | 0.002 |
 
-  Over comparable depths, graphite's vertical movement fades *less* than diamond's: at 2° and
-  about 17 Å, 0.87 of it is left in graphite and 0.58 in diamond 48+48. So "slowest in
-  diamond" is true for the in-plane movement only. The slabs differ in thickness, and the SiNx
-  wall affects WSe₂ at 2°, so this is not a like-for-like comparison. (In-plane 1/e depths can
+  **Over comparable depths, graphite clearly keeps the most, but WSe₂ and diamond have no clear
+  order** (corrected 2026-11-30). This is the rms height variation left 16.6 Å from the interface
+  layer (interface = 100 %), from `data/depth_comparison/vertical_ref0_20261130-112615`:
+
+  | Structure (block) | 1° | 2° | 3° |
+  |---|---|---|---|
+  | Graphite 6+6 (bottom) | 98 % | 88 % | 70 % |
+  | WSe₂ 6+6 (top; free-standing at 1°, on the wall at 2° and 3°) | 86 % | 52 % | 30 % |
+  | Diamond (bottom / top; 48+48 at 1° and 2°, 24+24 at 3°) | 82 / 55 % | 58 / 45 % | 40 / 34 % |
+
+  At 3°, WSe₂ keeps *less* than either diamond block, even though its moiré period is longer.
+  Graphite also keeps more than diamond at 5° (22 against 12 % in both blocks). "Slowest in diamond" is
+  true for the in-plane movement only. The slabs and supports differ, so this is not a
+  like-for-like comparison. (These values are interpolated between layers. For example, diamond's bottom
+  block at 2° has 0.585 left at layer 8, 16.48 Å deep, and 0.583 at 16.6 Å. In-plane 1/e depths can
   differ slightly from the decay lengths above, which are fits.)
 
   **What "vertical movement" means.** It is how much a layer's height varies across the moiré (its
@@ -372,15 +415,19 @@ shorter than its 3.33 Å layer spacing, so it comes from interpolating between l
   1°, 2° and 3°.
 
   **What happens in WSe₂ and graphite: the gap opens at AA, and the blocks bend around it.**
-  - *The gap follows the stacking* (WSe₂ 1–3°: correlation −0.99 with the distance from AA). At 2° it
+  - *The gap depends on the stacking* (WSe₂ 1–3°: correlation −0.99 with the distance from AA). But the
+    distance isn't enough: at the bridge distance (1.64 Å), the gap varies by 0.05–0.07 Å. At 2° it
     is 7.14 Å near AA and 6.65 Å in the domains. An isolated rigid bilayer in this force
     field prefers 7.31 Å at AA and 6.67 Å in the domains, so the AA gap doesn't open all the way.
   - *The two blocks mostly move apart like a mirror image*: the heights of the facing
-    layers correlate at −0.98 to −1.00. The exception is graphite at 1° (−0.58), where part of the whole
+    layers correlate at −0.98 to −1.00. The exception is graphite at 1° (−0.56), where part of the whole
     stack also bends together.
-  - *Inside a block, the layers mostly bend together.* For WSe₂ at 2°, the gap varies by 0.125 Å
+  - *Inside a block, the spacing changes little, but the changes add up.* For WSe₂ at 2°, the gap varies by 0.122 Å
     (std) at the interface, but by 0.017 Å between the next two layers. For graphite at 2°, it
-    is 0.055 and 0.001 Å. Each layer has nearly the same height pattern as the interface
+    is 0.054 and 0.001 Å. Above AA, the WSe₂ gaps inside the top block are slightly *smaller* than above
+    the domains. From AA to the domains, the outermost layer keeps 61, 34 and 14 % of the interface layer's
+    height difference at 1 (free-standing), 2 and 3° (on the wall). So the layers mostly bend together at 1°, but not at 3°.
+    They stay close to 2H: neighbouring layers shift sideways by at most 0.22 Å. Each layer has nearly the same height pattern as the interface
     layer (correlation 0.93–1.00), but it gets weaker with depth, especially at larger angles.
   - *Diamond can't be split this way near the interface.* 2c follows one atom per bilayer, and that
     atom is not in the same place in the two blocks (same issue as below).
@@ -399,13 +446,17 @@ shorter than its 3.33 Å layer spacing, so it comes from interpolating between l
   one. The bulk constants are C33 = 33.2, 30.8 and 1402 GPa, and C44 = 3.12, 10.99 and 554 GPa
   (graphite, WSe₂, diamond).
 
-  - **The order reverses because C44 works in opposite ways.** In the simplest limit, the
+  - **For thick blocks, the model predicts the opposite vertical order, because C44 works in opposite
+    ways.** In the simplest limit, the
     in-plane decay length is √(C44/C66)/q and the vertical one √(C33/C44)/q, with
     q = 4π/(√3 L). Easy sliding (a small C44) makes the in-plane movement fade faster but the vertical
     movement reach deeper. From the full equations without C14: in-plane 0.11, 0.37 and 0.93/q,
     vertical (slow mode) 3.26, 1.65 and 1.44/q for graphite, WSe₂ and diamond. At 2°, the
     vertical length is about 32, 21 and 14 Å. Graphite's is longer than its 6-layer block (the
-    outermost layer is 17 Å deep), so the movement hardly fades within the block.
+    outermost layer is 17 Å deep), so the movement hardly fades within the block at small angles.
+    **These lengths only describe the slowest part of the pattern in thick blocks.** The finite slabs
+    don't show the full order (table above). That doesn't disprove the model: they are thin, the
+    supports differ, and in diamond the in-plane movement also matters.
   - **In graphite and WSe₂, nearly all of the predicted deep vertical movement comes from the
     interface's own vertical movement**: leaving out the in-plane input changes the prediction by
     at most 0.01. **In diamond, the in-plane input matters.** At layer 16 (48+48, 2°), the
@@ -438,8 +489,8 @@ shorter than its 3.33 Å layer spacing, so it comes from interpolating between l
   - **Can 4D-STEM see it?** That hasn't been tested. The beam runs along z, so it is far less
     sensitive to height changes than to in-plane ones. Tilting by 10 mrad turns a 0.5 Å height
     change into an in-plane shift of only 0.005 Å. The 4c libraries use one average gap. Since the gap
-    follows the stacking so closely, a library with a gap that depends on the stacking would add no
-    free parameter. That is a cheap test of whether the varying gap explains the 6+6 error
+    depends on the stacking, a library with a gap that depends on the full stacking (not only on the
+    distance from AA) would add no free parameter. That is a cheap test of whether the varying gap explains the 6+6 error
     near U ≈ 0 (section 2).
   - The carbon session repeated the vertical analysis with its own scripts. Its vertical fading and
     model predictions without bending agree with ours for the cases both calculated. For graphite,
@@ -534,6 +585,10 @@ they go in a report.
 - Absolute relaxation amplitudes or onset angles for real WSe₂.
 - That 10 mrad works through SiNx, or can measure the relaxation at 2°. So far it has only
   identified five rigid stackings in a small simulation without SiNx.
+- That the 10 mrad method copes with an unknown tilt in any direction. The first look's 5 mrad numbers
+  aren't reliable, and R3 will test only one tilt size and direction.
+- That the simulated slabs show the full opposite order for vertical movement (graphite, WSe₂, diamond).
+  The model only predicts it for thick blocks, and WSe₂ and diamond have no clear order.
 
 ## Wrapping up
 
