@@ -1,0 +1,14 @@
+# → wse2_4dstem.analysis.depth_comparison.DepthComparisonConfig (scripts/05c_depth_comparison.py)
+# WSe2 parallel at 1°, free-standing, against stack thickness (3+3 … 10+10; 8+8 and 10+10 from
+# 2026-12-06, 59b1e62). Question: does the chain with a free outer surface reproduce the
+# rise of the outermost layer seen in 8+8 and 10+10? Laptop config like wse2_check.yaml; the
+# 5b run is the laptop run of elastic/wse2_full.yaml (no C14 prediction: 2H blocks alternate orientation,
+# so anisotropic_depth.block_frame refuses WSe2).
+extends: depth_comparison/wse2_check.yaml
+
+cases:
+  - {label: "WSe2 3+3 1°",   group: WSe2, groundtruth: groundtruth/par_3p3_1deg_20261206-163818,   elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
+  - {label: "WSe2 4+4 1°",   group: WSe2, groundtruth: groundtruth/par_4p4_1deg_20261116-082451,   elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
+  - {label: "WSe2 6+6 1°",   group: WSe2, groundtruth: groundtruth/par_6p6_1deg_20261116-082522,   elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
+  - {label: "WSe2 8+8 1°",   group: WSe2, groundtruth: groundtruth/par_8p8_1deg_20261206-163840,   elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
+  - {label: "WSe2 10+10 1°", group: WSe2, groundtruth: groundtruth/par_10p10_1deg_20261206-163934, elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
