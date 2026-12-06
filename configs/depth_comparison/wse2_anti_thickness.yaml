@@ -1,0 +1,13 @@
+# → wse2_4dstem.analysis.depth_comparison.DepthComparisonConfig (scripts/05c_depth_comparison.py)
+# WSe2 ANTIPARALLEL (H-type) at 1°, free-standing, against stack thickness (3+3 … 10+10): the
+# antiparallel partner of wse2_thickness.yaml. 3+3, 8+8 and 10+10 are from 2026-12-06
+# (reconstruction_series.sh, INTERFACES=antiparallel); 4+4 and 6+6 from 2026-11-15.
+# The force field's antiparallel stacking energies are only 45–70 % of RPA.
+extends: depth_comparison/wse2_check.yaml
+
+cases:
+  - {label: "WSe2 anti 3+3 1°",   group: WSe2, groundtruth: groundtruth/anti_3p3_1deg_20261206-221713,   elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
+  - {label: "WSe2 anti 4+4 1°",   group: WSe2, groundtruth: groundtruth/anti_4p4_1deg_20261116-082710,   elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
+  - {label: "WSe2 anti 6+6 1°",   group: WSe2, groundtruth: groundtruth/anti_6p6_1deg_20261116-082739,   elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
+  - {label: "WSe2 anti 8+8 1°",   group: WSe2, groundtruth: groundtruth/anti_8p8_1deg_20261206-221735,   elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
+  - {label: "WSe2 anti 10+10 1°", group: WSe2, groundtruth: groundtruth/anti_10p10_1deg_20261206-221829, elastic: ../wse2_4dstem/data/elastic/wse2_full_20261129-181902}
