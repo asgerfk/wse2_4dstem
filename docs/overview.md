@@ -1,6 +1,6 @@
 # Project overview: what we did and what we found
 
-Status 2026-11-29. Everything here is **simulation**: no experiment has been done. Numbers come
+Status 2026-11-29; the 10 mrad result on SiNx (section 4b) was added on 2026-12-07. Everything here is **simulation**: no experiment has been done. Numbers come
 from the stored runs and the project notes. "2c" is the known structure (the relaxed atoms),
 which the 4D-STEM analysis tries to recover.
 
@@ -58,11 +58,12 @@ constant shift (and a sign) was removed first.
    simulated slabs, graphite clearly keeps the most of it at 1–3°, but WSe₂ and diamond have no
    clear order. The elastic model explains the in-plane order. For vertical movement, it predicts
    the opposite order (graphite, WSe₂, diamond) only for **thick blocks** (section 5).
-6. **10 mrad could be useful for a different question: which stacking is where.** In a first
-   small simulation *without SiNx*, averaging the patterns of 3×3 scan points identifies the
-   local stacking of 6+6. It has not been shown to measure the relaxation at 2°. Tilt can make
-   one domain type look like the other, but **the first look's 5 mrad numbers aren't reliable**
-   (section 4).
+6. **10 mrad can map which stacking is where, but not measure the relaxation.** Adding the patterns
+   of 3×3 neighbouring scan points and fitting them to a library of templates found AA and both
+   domains in 97–98 % of clear windows in parallel 6+6 at 2° on 20 nm SiNx, also with an unknown
+   5 mrad tilt fitted (rules R0, R1, R3 pass). Inside the domains it was worse than assuming a rigid
+   twist, and even without SiNx and noise only as good (R2 fails; section 4b). The first look's
+   5 mrad tilt numbers (section 4) aren't reliable.
 
 ## What we built
 
@@ -83,7 +84,9 @@ Every run stores its settings, code version and status in `run.json`. File forma
 physics against independent results. Its last full run (301 passed, 1 skipped, no LAMMPS or GPU
 tests) was after the free-origin change. Before the later 5b/5d commit (27775ff), only the fast
 tests were run (296 passed, 1 skipped), plus the LAMMPS tests in `test_carbon` a little earlier.
-05e and 05f were added after that (a5126c0); their test runs are not recorded here.
+05e and 05f were added after that (a5126c0); their test runs are not recorded here. After the 10 mrad
+fits (2026-12-06), the full laptop suite, including the 8 slow 10 mrad tests, passed: 385 passed,
+1 skipped, 41:48 (`data/tenmrad_20261206/pytest_full.txt`).
 
 ## Findings
 
@@ -339,8 +342,8 @@ periods (19 nm at 1°, 38 nm at 0.5°).
 per 5 Å step at 2°) and relaxation, source size and aberrations. The small simulation cell gives
 coarse detector pixels (about 2 mrad) and 75 incident angles, and the sampling (0.08 Å) is
 coarser than our converged 0.05 Å. The classifier also knows the crystal orientation and
-thickness, and has only the correct stackings to choose from. SiNx matters most: we don't know
-yet whether the signal survives it.
+thickness, and has only the correct stackings to choose from. SiNx mattered most; the realistic
+test in 4b includes it and the moiré.
 
 **A possible way to use this.** A deliberately defocused probe covers more atoms at each scan
 point. At about 100 nm defocus and 10 mrad, it is roughly 2 nm wide. That could do some of the
@@ -348,16 +351,91 @@ averaging, and neighbouring spots overlap, which defocused-probe ptychography ne
 been tested. Interference in the overlapping disks means one defocused pattern is not the same
 as a PACBED pattern, and for ptychography the defocus must be known or fitted.
 
-**Next (decided 2026-11-29):** simulate one realistic 10 mrad scan: relaxed 6+6 at 1° or 2°, 20 nm SiNx
-and a 2 Å step, if the microscope allows it. Check whether the stacking map survives, with tilt as a
-fitted parameter.
-Larger α needs many more plane waves in PRISM (roughly α²: about 6 times as many as at 4 mrad,
-where one 6+6 scan of one 2° period on SiNx took 38 minutes on the GPU with a 3 Å step). Check
-the memory with a small pilot first. An analysis tool for this would be a new feature, so it
-starts with a skeleton.
+**Follow-up (decided 2026-11-29, done 2026-12-06):** one realistic 10 mrad scan with SiNx, a 2 Å
+step and the tilt fitted, judged by rules fixed in advance. See 4b.
 
 Scripts and output: `data/tenmrad_20261129/` (gitignored): `simulate.py`, `analyse.py/.txt` and
 `checks.py/.txt` and `steps.py/.txt`.
+
+### 4b. 10 mrad on SiNx: the realistic test (parallel 6+6, 2°)
+
+**Setup** (approved 2026-11-29; rules fixed before any result).
+- **Structure:** parallel 6+6 at 2.0046°, relaxed on the SiNx wall
+  (`relax/par_6p6_2deg_sub0p2_20261121-195436`). Truth: 2c `par_6p6_2deg_sub0p2_20261121-234916`.
+- **Scans (04a):** full multislice, 200 kV, α = 10 mrad, 2 Å step over one moiré period
+  (48 × 41 positions), 2 phonons, ideal probe focused at the entrance surface, detector to 60 mrad.
+  S1 with 20 nm SiNx, S2 without SiNx, S3 with SiNx and a 5 mrad tilt (60° in the library frame).
+- **Templates (06a):** position-averaged patterns of rigid untwisted 6+6 with the relaxed plane
+  heights, 12 × 12 registries, 5 × 5 tilts in a ±6 mrad box, 4 other phonon configurations, 2 mrad bins
+  to 56 mrad (`pacbed_library/tenmrad_6p6_2deg_20261201-035541`, 1.4 h on one A100). SiNx enters
+  as a radial blur fitted to a bare-SiNx simulation with another membrane seed.
+- **Fit (06b):** one registry per 3 × 3 window (4 Å across), one tilt per scan, 10⁴ e per position,
+  5 noise seeds; every seed must pass. 4–7 min per fit on 4 cluster cores.
+
+**Rules and verdicts.** "Clear" windows have a true registry within 0.6 Å of AA or a domain stacking
+(57 AA, 374 domain 1 and 424 domain 2, out of 1794 windows).
+
+| Rule | Scan | Result (5 seeds) | Limit | Verdict |
+|---|---|---|---|---|
+| R0: median registry error | S2 | 0.181–0.183 Å | ≤ 0.5 Å | pass |
+| R1: clear windows right (overall / worst kind) | S1 | 97.4–98.4 % / 97.2 % | ≥ 90 % / ≥ 80 % | pass |
+| R2: aligned error against a rigid twist (0.256 Å) | S1 | 0.380–0.409 Å (ratio 1.49–1.60), correlation 0.20–0.24 | < 0.256 Å; to claim relaxation, ratio ≤ 0.5 and correlation ≥ 0.8 | **fail** |
+| R3: R1 with the tilt fitted, tilt within 1 mrad | S3 | 98.2–98.7 % / 96.5 %; tilt (−0.11, 4.70) against (0, 5), error 0.32 mrad | as R1; 1 mrad | pass |
+
+Fit runs: `stacking_map/tenmrad_s2_nomem_20261206-142607`, `tenmrad_s1_sinx_20261206-152158` and
+`tenmrad_s3_sinx_t5_20261206-152147`.
+
+**Extra information (not rules).**
+
+| Fit | Right (worst kind) | Median error (Å) | Aligned error (ratio) | Correlation |
+|---|---|---|---|---|
+| S2 noise-free | 100 % (100 %) | 0.181 | 0.239 (0.93) | 0.42 |
+| S1 noise-free | 98.2 % (97.4 %) | 0.186 | 0.403 (1.58) | 0.21 |
+| S3 noise-free | 98.7 % (97.9 %) | 0.189 | 0.335 (1.31) | 0.29 |
+| S1, 10³ e | 95.8–97.2 % (95.0 %) | 0.19 | 0.45–0.49 (1.78–1.90) | 0.15–0.20 |
+| S1, 1 × 1 window | 45–46 % (42.6 %) | 1.27 | 1.38 (5.4) | ~0 |
+| S1, 5 × 5 windows | 99.4–99.7 % (93.8 %, AA) | 0.177 | 0.37–0.41 (1.46–1.64) | 0.22–0.26 |
+| S3, tilt fixed at 0 | 75.7–77.3 % (71.4 %) | 0.27 | 0.77–0.78 (3.0) | 0.21 |
+
+- **The errors are systematic, not noise:** the noise-free fits equal the 10⁴ e fits. Even without SiNx
+  and noise, the map is only as good as assuming a rigid twist (ratio 0.93), so R2 fails because of the
+  method at these settings, not the dose. SiNx adds systematic error, most likely because its blur
+  model is smooth and has no speckle (not tested).
+- **The mistakes are jumps to AA.** In S1 without noise, 15 domain windows whose true registry is
+  0.39–0.54 Å from the domain centre are fitted about 0.6 Å from AA (error 1.7–1.8 Å, about the 1.9 Å
+  distance between a domain and AA). The two domains are rarely swapped (at most 1 window per seed
+  in S1 at 10⁴ e, none in S3, up to 10 at 10³ e).
+- **Between the stackings** (939 windows, 52 %, left out of the rules), the fitted registry is still
+  close (median error 0.23 Å, against 0.14 Å in clear windows; S1, seed 0), but leans towards AA: 38 %
+  are labelled AA, while AA is the nearest stacking for only 17 %.
+- **The tilt must be fitted:** with S3's 5 mrad tilt ignored, about 190 domain windows go to AA, and at
+  most 7 are swapped. The first look's domain swap is not seen.
+- **A small unexplained tilt:** untilted scans fit to (−0.16, −0.09) mrad with and without noise, and
+  S3's fitted tilt is 6 % short (4.70 against 5.00 mrad).
+
+**Tilt-direction check** (a diagnosis after R3: library only, noise-free, 5 mrad, all 12 directions,
+`data/tenmrad_20261206/direction_check.py/.txt`).
+- With templates at the right tilt, the log-likelihood margin between the two domains is the same in
+  all 12 directions to about 2 % (5.8·10⁻³ per electron; 4.1·10⁻³ with the SiNx blur), 1.8 times the
+  margin at zero tilt.
+- With untilted templates, the right domain still wins in all 12 directions (at least 1.3·10⁻³ per
+  electron, ≥ 80 nats per 3 × 3 window at 10⁴ e). How this depends on direction can't be resolved: the
+  spread within a symmetry group (1.0–1.8·10⁻³) is as large as the differences between groups. The
+  library breaks the kx → −kx mirror by 0.6–0.8 % already at zero tilt, most likely through its 4
+  phonon configurations (not tested).
+- Data and templates come from the same library, so shared errors cancel. The check did not predict
+  the domain → AA failure of S3 without a tilt fit, and it doesn't cover the tilt fit itself.
+
+**What this means:** 10 mrad PACBED with a template library maps the stacking (AA and both domains) in
+about 98 % of clear windows through 20 nm SiNx, also with a fitted 5 mrad tilt. It doesn't measure the
+relaxation inside the domains at 2°, even without noise or SiNx.
+
+**Limits:** parallel stacking only (the samples will be antiparallel); one structure (6+6 at 2°), one
+SiNx membrane and an ideal probe (no aberrations, source size or drift); plane heights from the same
+relaxation (not blind); one tilt size and direction tested on a real scan.
+
+Scripts and output: `data/tenmrad_20261206/` (gitignored): `tenmrad_results.md`, `direction_check`
+and `pytest_full.txt`. Fit runs are in `..\wse2_data\stacking_map\tenmrad_*`.
 
 ### 5. Side project: how deep does the relaxation go?
 
@@ -573,6 +651,8 @@ they go in a report.
 - On SiNx at 200 kV, small α (about 1–2 mrad for 6+6) works better than 3–4 mrad. An unknown
   origin can be fitted, and it hardly depends on the assumed depth profile (U₀ moves by at most
   0.018 Å).
+- At 10 mrad through 20 nm SiNx, 3 × 3 windows map which stacking is where (AA and both domains,
+  97–98 % of clear windows), also with an unknown 5 mrad tilt fitted (section 4b; parallel 6+6 at 2°).
 
 **Not shown:**
 - That it works on real data. Our data and models share the same simulation method and force
@@ -583,10 +663,11 @@ they go in a report.
 - That the results hold for other membranes, angles or antiparallel interfaces, or with hBN on
   the sample.
 - Absolute relaxation amplitudes or onset angles for real WSe₂.
-- That 10 mrad works through SiNx, or can measure the relaxation at 2°. So far it has only
-  identified five rigid stackings in a small simulation without SiNx.
-- That the 10 mrad method copes with an unknown tilt in any direction. The first look's 5 mrad numbers
-  aren't reliable, and R3 will test only one tilt size and direction.
+- That 10 mrad can measure the relaxation at 2°. R2 failed: on SiNx the fit is worse than assuming a
+  rigid twist, and without SiNx and noise only as good (section 4b).
+- That the 10 mrad method copes with an unknown tilt in any direction. R3 passed for one tilt
+  (5 mrad along 60°). The library check after R3 couldn't resolve the direction dependence without a
+  tilt fit, and didn't test the fit itself.
 - That the simulated slabs show the full opposite order for vertical movement (graphite, WSe₂, diamond).
   The model only predicts it for thick blocks, and WSe₂ and diamond have no clear order.
 
@@ -598,16 +679,16 @@ they go in a report.
    at 10 mrad, with a known defocus? What is the smallest usable scan step (1–2 Å?) and the
    drift? Also ask about the detector and mrad per pixel, dwell time
    and current, whether any hBN stays on the sample, and which stacks and angles to expect.
-3. **Run one realistic 10 mrad scan with SiNx** (decided 2026-11-29, section 4), with a 2 Å step if
-   possible. Then stop, whatever it shows.
+3. **Run one realistic 10 mrad scan with SiNx** (decided 2026-11-29). **Done 2026-12-06** (section 4b):
+   R0, R1 and R3 pass, R2 fails. No more simulations are planned.
 4. **Make the final figures.** Findings figures exist for the 80 kV work. The 200 kV α, dose,
    depth-profile, free-origin and z results need figures, and figure 8 still needs a title.
 5. **Bring the written material up to date.** The README status, its test count and timing, and
    the test time in `CLAUDE.md` are out of date. Recompute the tilt-series numbers or leave them
    out. Check the references and inputs still marked TODO or PROVISIONAL, such as the
    Debye–Waller factors, the SiNx gap and density, and the sources in `configs/materials/`.
-6. **Keep the backup up to date.** The first backup was made on 2026-11-29. Repeat it after the 10 mrad
-   run: `/work3` has **no backup** and is lost when the DTU affiliation ends. This copies
+6. **Keep the backup up to date.** The first backup was made on 2026-11-29. Repeat it now that the
+   10 mrad run is done: `/work3` has **no backup** and is lost when the DTU affiliation ends. This copies
    everything except the raw patterns (they can be simulated again) to the cluster home folder:
    `rsync -a --exclude='*.zarr' /work3/s234448/wse2_data/ ~/wse2_data_backup/`
    Back up the laptop's gitignored `data/` folder separately. Many of the analysis scripts and
