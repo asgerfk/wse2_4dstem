@@ -334,6 +334,89 @@ def slide_depth_explainer(out: str, ns: dict) -> str:
     return path
 
 
+# row name → (stack, model, source per case); all fits 80 kV, 2°, 2 mrad
+FIT_ROWS = {
+    "1p1": ("1+1", "one piece", {"no SiNx": ("fig-08", "no SiNx"), "SiNx": ("fig-08", "SiNx")}),
+    "6p6_one_piece": ("6+6", "one piece", {"no SiNx": ("fig-09a", "6+6 | rigid library | 2 mrad"),
+                                           "SiNx": ("fig-09b", "6+6 | rigid library | 2 mrad")}),
+    "6p6": ("6+6", "depth profile", {"no SiNx": ("fig-10", "no SiNx"), "SiNx": ("fig-10", "SiNx")}),
+}
+FIT_FIGURES = {"slide_fits_1p1_6p6.png": ("1p1", "6p6"),                  # 1+1 against 6+6
+               "slide_fits_6p6_models.png": ("6p6_one_piece", "6p6")}     # 6+6 without and with the depth model
+
+
+def slide_fits(out: str, ns: dict) -> list[str]:
+    """Known relaxation, fitted without and with SiNx, and the error of each (80 kV, 2°, 2 mrad), one row per
+    FIT_ROWS entry. Two-row figures (FIT_FIGURES) and one file per row, all with the same panel sizes and one
+    colour scale across every file, so they can be compared and put on consecutive slides."""
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    plt.rcParams.update({"font.size": 15, "axes.titlesize": 15, "axes.labelsize": 15,
+                         "xtick.labelsize": 13, "ytick.labelsize": 13})
+    bi, findings = ns["bi"], ns["findings"]
+    rows = {}
+    for name, (stack, model, sources) in FIT_ROWS.items():
+        fits = {label: bi.load_fit(ns["source"](*where)) for label, where in sources.items()}
+        first = fits["no SiNx"]
+        a, theta = float(first["meta"]["a_A"]), float(first["meta"]["theta_deg"])
+        truth = first["u_groundtruth__interface"]
+
+        def size(fit, u):
+            return np.linalg.norm(findings.reconstruction_part(u, fit["u_rigid_structure"], a, theta), axis=0)
+
+        panels = [("known", size(first, truth))]
+        errors = []
+        for label, fit in fits.items():
+            assert np.allclose(fit["u_groundtruth__interface"], truth)
+            u = ns["fitted"](fit)[0]
+            score = ns["fit_numbers"](fit)["error_over_reconstruction"]
+            panels.append((f"fitted, {label}", size(fit, u)))
+            errors.append((f"error, {label}: {score:.2f}", np.linalg.norm(u - truth, axis=0)))
+        rows[name] = dict(panels=panels + errors, x=first["x"] / 10, y=first["y"] / 10, stack=stack, model=model)
+    largest = max(values.max() for row in rows.values() for _, values in row["panels"])
+
+    def draw(row_axes, row):
+        x, y = row["x"], row["y"]
+        for axis, (title, values) in zip(row_axes, row["panels"]):
+            image = axis.imshow(values.T, origin="lower", cmap=ns["colormap"]("sequential"), vmin=0, vmax=largest,
+                                interpolation="none", extent=(x[0], x[-1], y[0], y[-1]))
+            axis.set_title(title)
+            axis.grid(False)
+            axis.set_xticks(range(0, 10, 2))
+            axis.set_yticks(range(0, 9, 2))
+            if axis is not row_axes[0]:
+                axis.tick_params(labelleft=False)
+        row_axes[0].set_ylabel(f"$\\bf{{{row['stack']}}}$, {row['model']}\ny (nm)", fontsize=15)
+        return image
+
+    def finish(fig, axes, image, name):
+        fig.colorbar(image, ax=axes, shrink=0.9, label="size (Å)")
+        path = os.path.join(out, name)
+        fig.savefig(path, dpi=200, facecolor="white")
+        plt.close(fig)
+        return path
+
+    paths = []
+    for file_name, names in FIT_FIGURES.items():
+        fig, axes = plt.subplots(2, 5, figsize=(19, 8.4), layout="constrained")
+        for row_axes, name in zip(axes, names):
+            image = draw(row_axes, rows[name])
+        for axis in axes[0]:
+            axis.tick_params(labelbottom=False)
+        for axis in axes[1]:
+            axis.set_xlabel("x (nm)")
+        fig.suptitle("In-plane relaxation, 80 kV, 2°, α = 2 mrad", fontsize=16)
+        paths.append(finish(fig, axes, image, file_name))
+    for name, row in rows.items():
+        fig, axes = plt.subplots(1, 5, figsize=(19, 4.6), layout="constrained")
+        image = draw(axes, row)
+        for axis in axes:
+            axis.set_xlabel("x (nm)")
+        paths.append(finish(fig, axes, image, f"slide_fits_{name}.png"))
+    return paths
+
+
 def slide_fig4a(out: str, ns: dict) -> str:
     """Antiparallel 6+6 (bottom block, free-standing): in-plane movement against depth with the elastic
     prediction and, as thin lines, the parallel stacks; the difference from the prediction (as the notebook's Fig. 4a)."""
@@ -576,7 +659,7 @@ def main() -> None:
     if args.only != "notebook":
         ns = notebook_namespace()
         for draw in (slide_fig3b_13deg, slide_fig4a, slide_fig4c, slide_fig4d, slide_fig5a, slide_fig5b,
-                 slide_6p6_one_piece, slide_depth_explainer):
+                 slide_6p6_one_piece, slide_depth_explainer, slide_fits):
             print(draw(args.out, ns))
     if args.only != "drawn":
         for path in notebook_figures(args.out):
