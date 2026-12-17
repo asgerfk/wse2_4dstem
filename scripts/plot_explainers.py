@@ -11,6 +11,8 @@ Fig. 3 (`explainer_3_moire.png`): rigid moiré (atoms, θ exaggerated) and the r
 Fig. 4 (`explainer_4_fourdstem.png`): 4D-STEM setup, the small-α pattern with paired disks, what
 the disk overlap measures (Bragg interferometry), and one simulated overlap map from `--data`.
 Fig. 5 (`explainer_5_pipeline.png`): the method as a pipeline, with a thumbnail from the real runs per step.
+Fig. 6 (`explainer_6_carbon_structures.png`): graphite and diamond (111) from the side at the same scale
+(6 layers, untwisted, no H caps), built from `configs/materials/{graphite,diamond}.yaml`.
 """
 from __future__ import annotations
 
@@ -745,6 +747,99 @@ def explainer_pipeline(out: str, data: str, relax_run: str = "anti_6p6_1deg",
     return path
 
 
+def carbon_side_view(name: str, n_half: int = 3, n_cells: int = 8):
+    """Side view of an n_half + n_half carbon stack built from `configs/materials/<name>.yaml`
+    (basis, stacking and termination as the structure builders use them), untwisted.
+
+    Seen along a2 − a1, so the horizontal axis is the (a1 + a2) direction, along which the
+    stacking shifts lie. Returns projected atoms (x, z, element, block) and bonds (pairs of
+    (x, z)), with atoms and bonds that overlap in this view kept once."""
+    from wse2_4dstem.structures.layers import CHALCOGEN_OFFSET, lattice_vectors
+
+    mat = load_material(name)
+    basis, period = mat.layer_basis(), mat.stacking_period()
+    cell = lattice_vectors(mat.a_A)
+    grid = np.array([(i, j) for i in range(-n_cells, n_cells + 1) for j in range(-n_cells, n_cells + 1)], float)
+    atoms = []                                            # (x, y, z, element, block)
+    for layer in range(2 * n_half):
+        step = period[layer % len(period)]
+        shift = step.shift_thirds / 3 * np.ones(2)
+        for atom in basis:
+            offset = np.asarray(CHALCOGEN_OFFSET[step.orientation]) if atom.site == "offset" else np.zeros(2)
+            xy = (grid + shift + offset) @ cell
+            z = layer * mat.d_interlayer_A + atom.z_A
+            atoms += [(x, y, z, atom.element, int(layer >= n_half)) for x, y in xy]
+    if mat.termination is not None:                       # H straight below / above the outer atoms
+        heights = np.array([a[2] for a in atoms])
+        for z_out, sign, block in ((heights.min(), -1, 0), (heights.max(), 1, 1)):
+            outer = [a for a in atoms if abs(a[2] - z_out) < 1e-6]
+            atoms += [(a[0], a[1], z_out + sign * mat.termination.bond_A, mat.termination.element, block)
+                      for a in outer]
+    xyz = np.array([a[:3] for a in atoms])
+    element = np.array([a[3] for a in atoms])
+    block = np.array([a[4] for a in atoms])
+    along = np.array([np.sqrt(3) / 2, 0.5])               # unit vector along a1 + a2
+    x = xyz[:, :2] @ along
+    bonds = set()
+    for i in range(len(xyz)):
+        near = np.flatnonzero(np.linalg.norm(xyz - xyz[i], axis=1) < 1.7)
+        for j in near[near > i]:
+            if "H" in (element[i], element[j]) or (element[i] == element[j] == "C"):
+                bonds.add(tuple(sorted([(round(x[i], 2), round(xyz[i, 2], 2)), (round(x[j], 2), round(xyz[j, 2], 2))])))
+    seen, keep = set(), []
+    for i in np.argsort(xyz[:, :2] @ np.array([-0.5, np.sqrt(3) / 2])):
+        key = (round(x[i], 2), round(xyz[i, 2], 2))
+        if key not in seen:
+            seen.add(key)
+            keep.append(i)
+    keep = np.array(keep)
+    return dict(x=x[keep], z=xyz[keep, 2], element=element[keep], block=block[keep], bonds=sorted(bonds),
+                d=mat.d_interlayer_A, a=mat.a_A, n_half=n_half)
+
+
+def explainer_carbon(out: str, n_layers: int = 6) -> str:
+    """Graphite and diamond (111) seen from the side at the same scale: just the structures
+    (n_layers graphene sheets, or (111) bilayers), with the layer spacing."""
+    import matplotlib.pyplot as plt
+
+    plt.rcParams.update({"font.family": "sans-serif", "font.size": 14})
+    views = {"graphite": carbon_side_view("graphite", n_layers // 2),
+             "diamond": carbon_side_view("diamond", n_layers // 2)}
+    width = 9.0
+    carbon_face, carbon_edge = "#9aa3b5", "#2f3440"
+    heights = {}
+    for name, v in views.items():
+        c = v["element"] == "C"
+        heights[name] = (v["z"][c].min() - 1.2, v["z"][c].max() + 1.2)
+    tallest = max(h1 - h0 for h0, h1 in heights.values())
+    fig, axes = plt.subplots(1, 2, figsize=(12, 6.4), layout="constrained")
+    for ax, (name, v) in zip(axes, views.items()):
+        window = (-0.05, width + 0.05)
+        carbon = v["element"] == "C"
+        inside = (v["x"] >= window[0]) & (v["x"] <= window[1]) & carbon
+        drawn = {(round(x, 2), round(z, 2)) for x, z in zip(v["x"][inside], v["z"][inside])}
+        for (p, q) in v["bonds"]:
+            if p in drawn and q in drawn:                      # C–C bonds only (no H caps)
+                ax.plot([p[0], q[0]], [p[1], q[1]], color=BOND_COLOUR, lw=2.4, zorder=1)
+        ax.scatter(v["x"][inside], v["z"][inside], s=190, color=carbon_face, edgecolor=carbon_edge, lw=1.4,
+                   zorder=3)
+        xa = -0.8
+        ax.annotate("", xy=(xa, v["d"]), xytext=(xa, 0), arrowprops=dict(arrowstyle="<->", lw=1.8))
+        ax.text(xa - 0.25, v["d"] / 2, f"{v['d']:.2f} Å", ha="right", va="center", fontsize=14)
+        h0, h1 = heights[name]
+        centre = (h0 + h1) / 2
+        ax.set_ylim(centre - tallest / 2, centre + tallest / 2)
+        ax.set_xlim(-3.4, width + 0.6)
+        ax.set_aspect("equal")
+        ax.axis("off")
+    axes[0].set_title("Graphite\nflat sheets, van der Waals between them", fontsize=16)
+    axes[1].set_title("Diamond (111)\nbilayers, covalent bonds between them", fontsize=16)
+    path = os.path.join(out, "explainer_6_carbon_structures.png")
+    fig.savefig(path, dpi=250, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+    return path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", default="figures/powerpoint")
@@ -755,7 +850,8 @@ def main() -> None:
     figures = {1: explainer_structure, 2: explainer_samples,
                3: lambda out: explainer_moire(out, args.data),
                4: lambda out: explainer_fourdstem(out, args.data),
-               5: lambda out: explainer_pipeline(out, args.data)}
+               5: lambda out: explainer_pipeline(out, args.data),
+               6: explainer_carbon}
     for number, make in figures.items():
         if args.only in (None, number):
             print(make(args.out))

@@ -637,6 +637,9 @@ NOTEBOOK_FIGURES = {
     "# Fig. 12": "slide_fig12_dose.png",
     "# Fig. 14a": "slide_fig14a_decay_length.png",
     "# Fig. 15d": "slide_fig15d_stacking_test.png",
+    "# Fig. 16a": "slide_fig16a_carbon_interface.png",
+    "# Fig. 16b": "slide_fig16b_carbon_depth.png",
+    "# Fig. 16c": "slide_fig16c_carbon_decay_length.png",
 }
 FONT_SCALE = 1.6
 PANEL_LETTER = re.compile(r"^[a-h]\. ")    # "a. Without SiNx" → "Without SiNx"
