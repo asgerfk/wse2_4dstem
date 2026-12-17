@@ -418,6 +418,54 @@ def slide_fits(out: str, ns: dict) -> list[str]:
     return paths
 
 
+def slide_fig7(out: str, ns: dict) -> str:
+    """Simple version of Fig. 7 (80 kV, 2°, 2 mrad): disk contrast (std/mean across the scan) per stack and
+    ring, one point per case with a bar from the lowest to the highest disk. Twisted (2°) against untwisted
+    (0°), where the three untwisted stackings (2H, MX, XM) are pooled into one background bar."""
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from wse2_4dstem.analysis.disk_maps import contrast_statistics, load_disk_maps
+
+    plt.rcParams.update({"font.size": 15, "axes.titlesize": 17, "axes.labelsize": 16,
+                         "xtick.labelsize": 15, "ytick.labelsize": 14, "legend.fontsize": 14})
+    bi, source = ns["bi"], ns["source"]
+    groups = [("1+1", "10"), ("1+1", "11"), ("6+6", "10"), ("6+6", "11")]
+    styles = {"twisted": (ns["PARALLEL_COLOUR"], "o", "twisted (2°): moiré signal"),
+              "untwisted": (ns["MUTED"], "s", "untwisted (0°): background")}
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.6), sharey=True, layout="constrained")
+    for axis, key, title in zip(axes, ("fig-07a", "fig-07b"), ("Without SiNx", "On 20 nm SiNx")):
+        disks = {(stack, ring, kind): [] for stack, ring in groups for kind in styles}
+        for label in ns["SOURCES"][key]:
+            stack, case = label.split(" ", 1)
+            if case == "twisted":
+                fit = bi.load_fit(source(key, label))
+                intensity, family = fit["intensity"], fit["family"]
+            else:
+                maps = load_disk_maps(source(key, label))
+                intensity, family = maps.intensity, maps.family
+            kind = "twisted" if case == "twisted" else "untwisted"
+            for ring, numbers in contrast_statistics(intensity, [str(f) for f in family]).items():
+                disks[stack, ring, kind].extend(np.asarray(numbers["per_disk"]))
+        for kind, (colour, marker, name) in styles.items():
+            for g, (stack, ring) in enumerate(groups):
+                values = np.array(disks[stack, ring, kind])
+                x = g + (-0.13 if kind == "twisted" else 0.13)
+                axis.errorbar(x, values.mean(), yerr=[[values.mean() - values.min()], [values.max() - values.mean()]],
+                              fmt=marker, color=colour, markersize=11, elinewidth=2.5, capsize=6, capthick=2,
+                              markeredgecolor="white", markeredgewidth=1, label=name if g == 0 else None)
+        axis.set_xticks(range(len(groups)), [f"{stack}\n{{{ring[0]},{ring[1]}}}" for stack, ring in groups])
+        axis.set(title=title, ylim=(0, 1), xlim=(-0.5, len(groups) - 0.5))
+        axis.grid(axis="x", visible=False)
+    axes[0].set_ylabel("disk contrast (std/mean)")
+    axes[0].legend(loc="center left", bbox_to_anchor=(0.0, 0.42), frameon=False)
+    fig.suptitle("Disk contrast, 80 kV, 2°, α = 2 mrad (point: mean over the disks; bar: lowest to highest disk)",
+                 fontsize=15)
+    path = os.path.join(out, "slide_fig7_disk_contrast_simple.png")
+    fig.savefig(path, dpi=200, facecolor="white")
+    plt.close(fig)
+    return path
+
+
 def slide_fig4a(out: str, ns: dict) -> str:
     """Antiparallel 6+6 (bottom block, free-standing): in-plane movement against depth with the elastic
     prediction and, as thin lines, the parallel stacks; the difference from the prediction (as the notebook's Fig. 4a)."""
@@ -660,7 +708,7 @@ def main() -> None:
     if args.only != "notebook":
         ns = notebook_namespace()
         for draw in (slide_fig3b_13deg, slide_fig4a, slide_fig4c, slide_fig4d, slide_fig5a, slide_fig5b,
-                 slide_6p6_one_piece, slide_depth_explainer, slide_fits):
+                 slide_6p6_one_piece, slide_depth_explainer, slide_fits, slide_fig7):
             print(draw(args.out, ns))
     if args.only != "drawn":
         for path in notebook_figures(args.out):
