@@ -10,9 +10,12 @@ dw_sigmas_A:               # 1D RMS thermal displacement at room temperature (fr
   W: 0.065                 # PROVISIONAL, see sources
   Se: 0.075                # PROVISIONAL, see sources
 sources:
-  a_A: "Schutte, de Boer & Jellinek, J. Solid State Chem. 70, 207 (1987) — TODO: verify"
-  d_interlayer_A: "same reference (c = 12.96 Å) — TODO: verify"
-  chalcogen_height_A: "Se–Se ≈ 3.34 Å within a layer — TODO: verify against a refinement"
+  a_A: "Schutte, de Boer & Jellinek, J. Solid State Chem. 70, 207 (1987), Table I: a = 3.282(1) Å (2H, P6₃/mmc)"
+  d_interlayer_A: "same reference, Table I: c = 12.96(1) Å, two layers per cell → c/2 = 6.48 Å"
+  chalcogen_height_A: >
+    same reference, Table I: z(Se) = 0.6211(4); the W of the same layer is at z = 3/4, so
+    height = (0.75 − 0.6211) · 12.96 Å = 1.671 Å, i.e. Se–Se = 3.342 Å, matching Table II
+    (X–1X = 3.34(1) Å). Also Table II: W–Se = 2.526(4) Å, Se–Se across the van der Waals gap 3.67(1) Å.
   dw_sigmas_A: >
     PROVISIONAL: sigma = sqrt(B_iso / (8*pi^2)) with B_iso ~ 0.33 A^2 (W) and ~0.44 A^2 (Se)
     at 300 K. TODO: replace with values from a published WSe2 refinement. The 01a convergence
