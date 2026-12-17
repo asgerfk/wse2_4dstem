@@ -336,11 +336,12 @@ def slide_depth_explainer(out: str, ns: dict) -> str:
 
 # row name → (stack, model, source per case); all fits 80 kV, 2°, 2 mrad
 FIT_ROWS = {
-    "1p1": ("1+1", "one piece", {"no SiNx": ("fig-08", "no SiNx"), "SiNx": ("fig-08", "SiNx")}),
-    "6p6_one_piece": ("6+6", "one piece", {"no SiNx": ("fig-09a", "6+6 | rigid library | 2 mrad"),
+    "1p1": ("1+1", "rigid blocks", {"no SiNx": ("fig-08", "no SiNx"), "SiNx": ("fig-08", "SiNx")}),
+    "6p6_one_piece": ("6+6", "rigid blocks", {"no SiNx": ("fig-09a", "6+6 | rigid library | 2 mrad"),
                                            "SiNx": ("fig-09b", "6+6 | rigid library | 2 mrad")}),
     "6p6": ("6+6", "depth profile", {"no SiNx": ("fig-10", "no SiNx"), "SiNx": ("fig-10", "SiNx")}),
 }
+MODEL_TITLES = {"rigid blocks": "fitted as rigid blocks", "depth profile": "fitted with a depth profile"}
 FIT_FIGURES = {"slide_fits_1p1_6p6.png": ("1p1", "6p6"),                  # 1+1 against 6+6
                "slide_fits_6p6_models.png": ("6p6_one_piece", "6p6"),     # 6+6 without and with the depth model
                "slide_fits_one_piece.png": ("1p1", "6p6_one_piece")}      # the 1+1 method on 1+1 and on 6+6
@@ -377,7 +378,7 @@ def slide_fits(out: str, ns: dict) -> list[str]:
         rows[name] = dict(panels=panels + errors, x=first["x"] / 10, y=first["y"] / 10, stack=stack, model=model)
     largest = max(values.max() for row in rows.values() for _, values in row["panels"])
 
-    def draw(row_axes, row):
+    def draw(row_axes, row, show_model=True):
         x, y = row["x"], row["y"]
         for axis, (title, values) in zip(row_axes, row["panels"]):
             image = axis.imshow(values.T, origin="lower", cmap=ns["colormap"]("sequential"), vmin=0, vmax=largest,
@@ -388,7 +389,8 @@ def slide_fits(out: str, ns: dict) -> list[str]:
             axis.set_yticks(range(0, 9, 2))
             if axis is not row_axes[0]:
                 axis.tick_params(labelleft=False)
-        row_axes[0].set_ylabel(f"$\\bf{{{row['stack']}}}$, {row['model']}\ny (nm)", fontsize=15)
+        name = f"$\\bf{{{row['stack']}}}$, {row['model']}" if show_model else f"$\\bf{{{row['stack']}}}$"
+        row_axes[0].set_ylabel(f"{name}\ny (nm)", fontsize=15)
         return image
 
     def finish(fig, axes, image, name):
@@ -401,13 +403,15 @@ def slide_fits(out: str, ns: dict) -> list[str]:
     paths = []
     for file_name, names in FIT_FIGURES.items():
         fig, axes = plt.subplots(2, 5, figsize=(19, 8.4), layout="constrained")
+        models = {rows[name]["model"] for name in names}
+        shared = MODEL_TITLES[models.pop()] if len(models) == 1 else None   # one model: say it in the title
         for row_axes, name in zip(axes, names):
-            image = draw(row_axes, rows[name])
+            image = draw(row_axes, rows[name], show_model=shared is None)
         for axis in axes[0]:
             axis.tick_params(labelbottom=False)
         for axis in axes[1]:
             axis.set_xlabel("x (nm)")
-        fig.suptitle("In-plane relaxation, 80 kV, 2°, α = 2 mrad", fontsize=16)
+        fig.suptitle(f"In-plane relaxation{', ' + shared if shared else ''}, 80 kV, 2°, α = 2 mrad", fontsize=16)
         paths.append(finish(fig, axes, image, file_name))
     for name, row in rows.items():
         fig, axes = plt.subplots(1, 5, figsize=(19, 4.6), layout="constrained")
