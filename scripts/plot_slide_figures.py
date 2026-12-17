@@ -675,6 +675,51 @@ def enlarge(fig, scale: float) -> list[str]:
     return left
 
 
+def drop_uncertain_band(fig) -> None:
+    """Fig. 16b on a slide: no grey "less certain" band, every point filled, and no legend entry for it
+    (as the slide version of Fig. 4a); the negative value as m·10^e; on the right only diamond's bottom
+    block (the block graphite and the left panel show)."""
+    from matplotlib.colors import to_hex
+    from matplotlib.lines import Line2D
+
+    left = fig.axes[0]
+    for patch in list(left.patches):
+        if to_hex(patch.get_facecolor()) == "#f0efec":
+            patch.remove()
+    for line in list(left.lines):
+        if line.get_label().startswith("less certain"):
+            line.remove()
+        elif line.get_linestyle() == ":":                        # the line through all points, |w|
+            line.set_linestyle("-")
+        elif isinstance(line, Line2D) and to_hex(line.get_markerfacecolor()) == "#ffffff":
+            line.set_markerfacecolor(line.get_markeredgecolor())   # open "uncertain" markers → filled
+            line.set_markeredgecolor("white")
+            line.set_markersize(6.5)
+    for text in left.texts:                                      # "negative (-0.00012); size shown"
+        if text.get_text().startswith("negative ("):
+            value = float(text.get_text().split("(")[1].split(")")[0])
+            mantissa, exponent = f"{value:.1e}".split("e")
+            text.set_text(f"negative (${mantissa.replace('-', '−')}\\cdot 10^{{{int(exponent)}}}$)")
+    legend = left.get_legend()
+    handles, labels = left.get_legend_handles_labels()
+    left.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.2),
+                fontsize=legend.get_texts()[0].get_fontsize())
+
+    right = fig.axes[1]                                          # vertical: one diamond curve (bottom block,
+    for line in list(right.lines):                               # like graphite), not both blocks
+        if line.get_label() == "diamond 48+48, top block":
+            line.remove()
+        elif line.get_label() == "diamond 48+48, bottom block":
+            line.set_label("diamond 48+48")
+    legend = right.get_legend()
+    handles, labels = right.get_legend_handles_labels()
+    right.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.2),
+                 fontsize=legend.get_texts()[0].get_fontsize())
+
+
+POSTPROCESS = {"slide_fig16b_carbon_depth.png": drop_uncertain_band}
+
+
 def notebook_figures(out: str, wanted=NOTEBOOK_FIGURES) -> list[str]:
     """Run the notebook's code cells in order (all of them: later cells use earlier ones; about 2 min) up to the last wanted figure and save
     the figures of the wanted cells, enlarged. Other cells' figures are closed."""
@@ -698,6 +743,8 @@ def notebook_figures(out: str, wanted=NOTEBOOK_FIGURES) -> list[str]:
             fig.set_size_inches(width * 1.35, height * 1.35)
             for text in enlarge(fig, FONT_SCALE):
                 print(f"  {name}: still mentions a figure: {text!r}")
+            if name in POSTPROCESS:
+                POSTPROCESS[name](fig)
             path = os.path.join(out, name)
             fig.savefig(path, dpi=200, facecolor="white")
             saved.append(path)
