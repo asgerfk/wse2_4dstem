@@ -342,7 +342,8 @@ FIT_ROWS = {
     "6p6": ("6+6", "depth profile", {"no SiNx": ("fig-10", "no SiNx"), "SiNx": ("fig-10", "SiNx")}),
 }
 FIT_FIGURES = {"slide_fits_1p1_6p6.png": ("1p1", "6p6"),                  # 1+1 against 6+6
-               "slide_fits_6p6_models.png": ("6p6_one_piece", "6p6")}     # 6+6 without and with the depth model
+               "slide_fits_6p6_models.png": ("6p6_one_piece", "6p6"),     # 6+6 without and with the depth model
+               "slide_fits_one_piece.png": ("1p1", "6p6_one_piece")}      # the 1+1 method on 1+1 and on 6+6
 
 
 def slide_fits(out: str, ns: dict) -> list[str]:
