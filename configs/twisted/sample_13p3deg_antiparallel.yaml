@@ -1,0 +1,10 @@
+# Sample measured in TEM at 13.3° twist (2026-12-17). Made like the other samples (layers lifted off
+# one 2H flake and twisted) → antiparallel interface.
+# Nearest commensurate cell: (m, r) = (2, 1) → θ = 13.174°, 19 sites per layer, cell = one moiré
+# period (≈ 14.5 Å). The next one closer to 13.3° is (41, 21) → 13.427°, 2689 sites per layer
+# (≈ 140× larger) and no closer, so the small cell is used.
+# Set the layer count with --set n_bottom=N --set n_top=N (runs: 1+1 and 10+10).
+extends: twisted/example_2p2_antiparallel_2deg.yaml
+n_bottom: 1
+n_top: 1
+theta_deg: 13.3
