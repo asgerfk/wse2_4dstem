@@ -282,7 +282,8 @@ def slide_depth_explainer(out: str, ns: dict) -> str:
         axis.axhline(0, color=secondary, linewidth=1, linestyle=":", xmin=0.02, xmax=0.98)
         return n
 
-    fig, axes = plt.subplots(1, 3, figsize=(17, 6.6), width_ratios=(0.8, 1.3, 1.15))
+    spans = (6.4, 9.0, 8.2)                                   # x ranges below: panel widths match them
+    fig, axes = plt.subplots(1, 3, figsize=(11.2, 7.4), width_ratios=spans)
     for axis in axes:
         axis.set_aspect("equal")
         axis.axis("off")
@@ -290,9 +291,9 @@ def slide_depth_explainer(out: str, ns: dict) -> str:
     # 1+1
     ax = axes[0]
     stack(ax, [1.0])
-    ax.set(xlim=(-3.0, 3.0), ylim=(-6.6, 6.6))
+    ax.set(xlim=(-3.2, 3.2), ylim=(-6.6, 6.6))
     ax.set_title("1+1", fontsize=18, fontweight="bold")
-    ax.text(0, -2.0, "each disk comes\nfrom one layer:\nthe fit sees the\ninterface\nmovement",
+    ax.text(0, -2.0, "each disk:\none layer\n\nthe fit sees\nthe interface\nmovement",
             ha="center", va="top", fontsize=15)
 
     # 6+6 as one piece
@@ -317,19 +318,19 @@ def slide_depth_explainer(out: str, ns: dict) -> str:
     yy = np.array([0.5 + j for j in range(len(w))])
     for side in (1, -1):
         ax.plot(-0.6 + side * L * w, side * yy, "--", color=secondary, linewidth=1.8)
-    ax.text(2.0, 4.5, "assumed\nfading\nprofile", ha="left", va="center", fontsize=14, color=secondary)
-    ax.set(xlim=(-3.4, 4.6), ylim=(-6.6, 6.6))
+    ax.text(2.0, 4.5, "assumed\nfading\nprofile", ha="left", va="center", fontsize=14, color=ink)
+    ax.set(xlim=(-3.4, 4.8), ylim=(-6.6, 6.6))
     ax.set_title("6+6 with a depth profile", fontsize=18, fontweight="bold")
     ax.text(0.4, -6.3, "the fit finds one amplitude\nfor the whole profile",
             ha="center", va="top", fontsize=15)
 
-    fig.text(0.5, 0.005, "Arrows: in-plane movement of each layer (top block one way, bottom block the other); "
+    fig.text(0.5, 0.0, "Arrows: in-plane movement of each layer (top block one way, bottom block the other);\n"
              "interface layers outlined, red arrows. 6+6 values: parallel stack at 2°.",
-             ha="center", va="bottom", fontsize=12.5, color=secondary)
-    fig.subplots_adjust(left=0.01, right=0.99, top=0.9, bottom=0.12, wspace=0.05)
+             ha="center", va="top", fontsize=12.5, color=ink)
+    fig.subplots_adjust(left=0.0, right=1.0, top=0.93, bottom=0.1, wspace=0.0)
 
     path = os.path.join(out, "slide_6p6_depth_explainer.png")
-    fig.savefig(path, dpi=200, facecolor="white")
+    fig.savefig(path, dpi=200, facecolor="white", bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
     return path
 
@@ -717,7 +718,31 @@ def drop_uncertain_band(fig) -> None:
                  fontsize=legend.get_texts()[0].get_fontsize())
 
 
-POSTPROCESS = {"slide_fig16b_carbon_depth.png": drop_uncertain_band}
+def fig9_wording(fig) -> None:
+    """Fig. 9 on a slide: the rigid-library model named "rigid blocks", as on the fit-map slides, and the
+    "no better than a rigid twist" note in black."""
+    for axis in fig.axes:
+        labels = [tick.get_text() for tick in axis.get_xticklabels()]
+        if any("rigid" in label for label in labels):
+            new = [label.replace("rigid\nlibrary", "rigid\nblocks").replace("rigid lib.", "rigid blocks")
+                   for label in labels]
+            axis.set_xticks(axis.get_xticks(), new)
+        for text in axis.texts:
+            if text.get_text().startswith("no better than"):
+                text.set_color("black")
+
+
+POSTPROCESS = {"slide_fig16b_carbon_depth.png": drop_uncertain_band, "slide_fig9_models.png": fig9_wording}
+
+
+def relaxation_wording(fig) -> None:
+    """The notebook's axis labels say "error/reconstruction" (the project's word for the relaxation); on the
+    slides, and in the fit-map titles, it is "error / relaxation"."""
+    for axis in fig.axes:
+        for get, set_ in ((axis.get_ylabel, axis.set_ylabel), (axis.get_xlabel, axis.set_xlabel),
+                          (axis.get_title, axis.set_title)):
+            if "reconstruction" in get():
+                set_(get().replace("error/reconstruction", "error / relaxation"))
 
 
 def notebook_figures(out: str, wanted=NOTEBOOK_FIGURES) -> list[str]:
@@ -743,6 +768,7 @@ def notebook_figures(out: str, wanted=NOTEBOOK_FIGURES) -> list[str]:
             fig.set_size_inches(width * 1.35, height * 1.35)
             for text in enlarge(fig, FONT_SCALE):
                 print(f"  {name}: still mentions a figure: {text!r}")
+            relaxation_wording(fig)
             if name in POSTPROCESS:
                 POSTPROCESS[name](fig)
             path = os.path.join(out, name)

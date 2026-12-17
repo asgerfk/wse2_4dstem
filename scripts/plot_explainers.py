@@ -797,22 +797,24 @@ def carbon_side_view(name: str, n_half: int = 3, n_cells: int = 8):
                 d=mat.d_interlayer_A, a=mat.a_A, n_half=n_half)
 
 
-def explainer_carbon(out: str, n_layers: int = 6) -> str:
+def explainer_carbon(out: str, n_layers: int = 6, width: float = 9.0, compact: bool = False) -> str:
     """Graphite and diamond (111) seen from the side at the same scale: just the structures
-    (n_layers graphene sheets, or (111) bilayers), with the layer spacing."""
+    (n_layers graphene sheets, or (111) bilayers), with the layer spacing. `compact`: a small version
+    (fewer layers, a narrower strip, one-line titles) saved as explainer_6_carbon_structures_small.png."""
     import matplotlib.pyplot as plt
 
     plt.rcParams.update({"font.family": "sans-serif", "font.size": 14})
     views = {"graphite": carbon_side_view("graphite", n_layers // 2),
              "diamond": carbon_side_view("diamond", n_layers // 2)}
-    width = 9.0
     carbon_face, carbon_edge = "#9aa3b5", "#2f3440"
     heights = {}
     for name, v in views.items():
         c = v["element"] == "C"
         heights[name] = (v["z"][c].min() - 1.2, v["z"][c].max() + 1.2)
     tallest = max(h1 - h0 for h0, h1 in heights.values())
-    fig, axes = plt.subplots(1, 2, figsize=(12, 6.4), layout="constrained")
+    fig, axes = plt.subplots(1, 2, figsize=(6.6, 3.6) if compact else (12, 6.4), layout="constrained")
+    if compact:
+        fig.get_layout_engine().set(w_pad=0.0, wspace=0.0)
     for ax, (name, v) in zip(axes, views.items()):
         window = (-0.05, width + 0.05)
         carbon = v["element"] == "C"
@@ -821,7 +823,7 @@ def explainer_carbon(out: str, n_layers: int = 6) -> str:
         for (p, q) in v["bonds"]:
             if p in drawn and q in drawn:                      # C–C bonds only (no H caps)
                 ax.plot([p[0], q[0]], [p[1], q[1]], color=BOND_COLOUR, lw=2.4, zorder=1)
-        ax.scatter(v["x"][inside], v["z"][inside], s=190, color=carbon_face, edgecolor=carbon_edge, lw=1.4,
+        ax.scatter(v["x"][inside], v["z"][inside], s=120 if compact else 190, color=carbon_face, edgecolor=carbon_edge, lw=1.4,
                    zorder=3)
         xa = -0.8
         ax.annotate("", xy=(xa, v["d"]), xytext=(xa, 0), arrowprops=dict(arrowstyle="<->", lw=1.8))
@@ -832,9 +834,21 @@ def explainer_carbon(out: str, n_layers: int = 6) -> str:
         ax.set_xlim(-3.4, width + 0.6)
         ax.set_aspect("equal")
         ax.axis("off")
-    axes[0].set_title("Graphite\nflat sheets, van der Waals between them", fontsize=16)
-    axes[1].set_title("Diamond (111)\nbilayers, covalent bonds between them", fontsize=16)
-    path = os.path.join(out, "explainer_6_carbon_structures.png")
+    ax = axes[1]                                          # x-z axes in the empty lower left of diamond
+    x0, z0, length = -3.0, ax.get_ylim()[0] + 0.3, 1.3
+    for dx, dz, label, offset in ((length, 0, "x", (0.2, 0)), (0, length, "z", (0, 0.2))):
+        ax.annotate("", xy=(x0 + dx, z0 + dz), xytext=(x0, z0),
+                    arrowprops=dict(arrowstyle="-|>", lw=1.6, color="black", mutation_scale=14))
+        ax.text(x0 + dx + offset[0], z0 + dz + offset[1], label, ha="left" if dx else "center",
+                va="center" if dx else "bottom", fontsize=14, fontstyle="italic")
+    if compact:
+        axes[0].set_title("Graphite", fontsize=16, fontweight="bold")
+        axes[1].set_title("Diamond (111)", fontsize=16, fontweight="bold")
+    else:
+        axes[0].set_title("Graphite\nflat sheets, van der Waals between them", fontsize=16)
+        axes[1].set_title("Diamond (111)\nbilayers, covalent bonds between them", fontsize=16)
+    path = os.path.join(out, "explainer_6_carbon_structures_small.png" if compact
+                        else "explainer_6_carbon_structures.png")
     fig.savefig(path, dpi=250, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     return path
@@ -851,7 +865,8 @@ def main() -> None:
                3: lambda out: explainer_moire(out, args.data),
                4: lambda out: explainer_fourdstem(out, args.data),
                5: lambda out: explainer_pipeline(out, args.data),
-               6: explainer_carbon}
+               6: lambda out: [explainer_carbon(out),
+                               explainer_carbon(out, n_layers=4, width=6.0, compact=True)]}
     for number, make in figures.items():
         if args.only in (None, number):
             print(make(args.out))
