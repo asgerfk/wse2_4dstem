@@ -1,8 +1,10 @@
-# Sample measured in TEM at 13.3° twist (2026-12-17). Made like the other samples (layers lifted off
-# one 2H flake and twisted) → antiparallel interface.
-# Nearest commensurate cell: (m, r) = (2, 1) → θ = 13.174°, 19 sites per layer, cell = one moiré
-# period (≈ 14.5 Å). The next one closer to 13.3° is (41, 21) → 13.427°, 2689 sites per layer
-# (≈ 140× larger) and no closer, so the small cell is used.
+# Sample measured in TEM at 13.3° twist, later corrected to ≈ 13.4° (2026-12-17). Made like the other
+# samples (layers lifted off one 2H flake and twisted) → antiparallel interface.
+# Nearest small commensurate cell: (m, r) = (2, 1) → θ = 13.174°, 19 sites per layer, cell = one moiré
+# period (14.3 Å vs 14.1 Å at 13.4°). Closer cells are far larger: (41, 21) → 13.427° with 2689 sites
+# per layer, (47, 24) → 13.395° with 3529. The small cell is used because the simulation is only
+# compared with the images' appearance, and at this angle the relaxation hardly depends on θ
+# (interface gap 6.914 Å at 13.17°, 6.919 Å at 21.79°).
 # Set the layer count with --set n_bottom=N --set n_top=N (runs: 1+1 and 10+10).
 extends: twisted/example_2p2_antiparallel_2deg.yaml
 n_bottom: 1
