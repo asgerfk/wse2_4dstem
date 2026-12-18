@@ -1,22 +1,20 @@
 # Site → wse2_4dstem.sites.Site. LSF defaults mirror the BSc submission/submit_*.sh scripts.
 name: dtu_hpc
-# Absolute path (no $HOME expansion). Scratch area granted 2026-11-21: 300 GB, NO backup,
-# meant for living data, lost when the DTU affiliation ends (getquota_work3.sh shows usage).
-# Until then data lived in /zhome/01/c/206219/wse2_data (home, ~30 GB), now a symlink to
-# this folder so absolute paths in older run.json files still resolve. Back up everything but
-# the 4D patterns to home: README "Storage on the cluster".
-data_root: /work3/s234448/wse2_data
+# Absolute path (no $HOME expansion): put your own user name in. /work3 is scratch with NO
+# backup, meant for living data (getquota_work3.sh shows usage). Back up everything but the
+# 4D patterns to home: docs/hpc_setup.md "Storage on the cluster".
+data_root: /work3/<user>/wse2_data
 n_threads: null            # inside jobs: $LSB_DJOB_NUMPROC
 device: cpu
 lammps_cmd: mpirun -np {n} ~/opt/lammps/bin/lmp   # private build (none of the modules has INTERLAYER)
 lsf:
   project_root: $HOME/projects/wse2_4dstem   # keep the checkout name in step with the repo
   venv: $HOME/projects/wse2_4dstem/myenv    # TODO: point at wherever your venv actually lives
-  email: asgerkirkebaek@gmail.com
+  email: null               # your address here for LSF job notifications (#BSUB -u)
   modules:
     - python3/3.11.9
   # None of the seven lammps modules has the INTERLAYER package (checked 2026-10-19), so
-  # ilp/tmd is unavailable and 2b needs a private build — see README "Building LAMMPS".
+  # ilp/tmd is unavailable and 2b needs a private build — see docs/hpc_setup.md "Building LAMMPS".
   # With a private build there is no module python to clash with, so no separate venv either.
   lammps_module: null
   venv_lammps: null
@@ -25,7 +23,7 @@ lsf:
     - gcc/12.3.0-binutils-2.40
     - mpi/4.1.5-gcc-12.3.0-binutils-2.40
   queue_cpu: hpc
-  # s234448 cannot submit to gpuh100 ("User cannot use the queue", 2026-11-21). Open to it
+  # Our account could not submit to gpuh100 ("User cannot use the queue", 2026-11-21). Open to it
   # (`bqueues -u $USER`): gpua100, gpul40s, gpua40, gpua10, gpuv100 (+ interactive gpua100i,
   # gpuv100i). Another queue for one job: submit.py --queue.
   queue_gpu: gpua100

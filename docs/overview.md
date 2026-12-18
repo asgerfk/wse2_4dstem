@@ -690,7 +690,7 @@ they go in a report.
 6. **Keep the backup up to date.** The first backup was made on 2026-11-29. Repeat it now that the
    10 mrad run is done: `/work3` has **no backup** and is lost when the DTU affiliation ends. This copies
    everything except the raw patterns (they can be simulated again) to the cluster home folder:
-   `rsync -a --exclude='*.zarr' /work3/s234448/wse2_data/ ~/wse2_data_backup/`
+   `rsync -a --exclude='*.zarr' /work3/<user>/wse2_data/ ~/wse2_data_backup/`
    Back up the laptop's gitignored `data/` folder separately. Many of the analysis scripts and
    results exist only there.
 

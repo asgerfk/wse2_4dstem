@@ -293,7 +293,7 @@ def scan_region(atoms: Atoms, cfg: MoireFourDSTEMConfig
 def estimate_cost(atoms: Atoms, cfg: MoireFourDSTEMConfig) -> dict:
     """What the dry run prints: atom counts (flake, membrane), cell, potential gpts, number of
     slices, scan gpts and positions, pattern shape, dataset size in GB. Run time is not
-    predicted — measure it on a small cell first (README "Where to run what")."""
+    predicted — measure it on a small cell first (docs/hpc_setup.md "Where to run what")."""
     _, _, gpts = scan_region(atoms, cfg)
     if cfg.detector.downsample_to:
         pattern = (int(cfg.detector.downsample_to),) * 2
