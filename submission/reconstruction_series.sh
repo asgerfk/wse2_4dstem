@@ -8,23 +8,27 @@
 #
 # Both steps skip cases that are already done, so they can be re-run after a failure.
 # DRY=1 prints the submit commands instead of running them. SITE picks the site (default dtu_hpc).
+# INTERFACES limits the interfaces (default "parallel antiparallel"), e.g. INTERFACES=parallel.
 #
 # Series (names: <par|anti>_<N>p<N>_<theta>deg, theta with "." → "p"):
 #   onset: 1+1 layers at 0.5°, 1°, 2°, 3° — the angle where stacking domains appear
-#   depth: N+N layers at 1° for N = 1, 2, 4, 6 — how far the reconstruction reaches into the stack
+#   depth: N+N layers at 1° for N = 1, 2, 3, 4, 6, 8, 10 — how far the reconstruction reaches into the
+#          stack (3, 8, 10 added 2026-12-06; same settings as the first runs, built from today's code,
+#          which reproduces their rigid structures to 5e-9 Å)
 set -euo pipefail
 
 SITE=${SITE:-dtu_hpc}
 DRY=${DRY:-0}
+INTERFACES=${INTERFACES:-parallel antiparallel}
 DATA=$(python -c "from wse2_4dstem.sites import load_site; print(load_site('$SITE').data_path().as_posix())")
 BASE=twisted/example_2p2_antiparallel_2deg.yaml
 
 cases() {   # one line per case: name n_per_block theta interface
     local interface short n theta
-    for interface in parallel antiparallel; do
+    for interface in $INTERFACES; do
         short=${interface:0:3}; [ "$short" = "ant" ] && short=anti
         for theta in 0.5 1 2 3; do echo "${short}_1p1_${theta/./p}deg 1 $theta $interface"; done
-        for n in 2 4 6; do echo "${short}_${n}p${n}_1deg $n 1 $interface"; done
+        for n in 2 3 4 6 8 10; do echo "${short}_${n}p${n}_1deg $n 1 $interface"; done
     done
 }
 
@@ -48,9 +52,13 @@ build() {
                 | grep -E "atoms|ok:"
             structure=$(latest twisted "$name")
         fi
+        # 6+6 (121k atoms) took 37 min on 8 cores; 8+8 and 10+10 (162k, 202k) get more time and
+        # position snapshots, so a time-limit kill still leaves positions (the trajectory only)
+        walltime=04:00; snapshots=""
+        if [ "$n" -ge 8 ]; then walltime=08:00; snapshots=" --set protocol.dump_every=200"; fi
         submit=(python scripts/submit.py scripts/02b_relax.py relax/default.yaml
-                --template cpu_mpi_lammps --cores 8 --mem 2 --walltime 04:00 --site "$SITE"
-                --name "relax_$name" --driver-args "--set structure=$structure/structure.extxyz --name $name")
+                --template cpu_mpi_lammps --cores 8 --mem 2 --walltime "$walltime" --site "$SITE"
+                --name "relax_$name" --driver-args "--set structure=$structure/structure.extxyz$snapshots --name $name")
         if [ "$DRY" = 1 ]; then echo "${submit[*]} --submit"; else "${submit[@]}" --submit; fi
     done < <(cases)
 }

@@ -38,6 +38,11 @@
 
 ## abTEM 1.0.9 notes
 - `FrozenPhonons(ensemble_mean=True)` does not average raw `DiffractionPatterns`; take `.mean(0)`.
+- Don't use an already built potential with several frozen-phonon configurations. `Potential.build(lazy=False)`
+  writes every configuration to index 0 (the rest stay empty), and `multislice` doesn't reset the waves
+  between a built potential's configurations. Neither raises. Pass the unbuilt potential (tilt series,
+  4a and 4c do; checked on the CPU 2026-11-30), or build lazily and run one configuration at a time
+  (`pacbed.plane_wave_intensities`).
 - Always set `max_angle` on detectors/patterns — the default `"valid"` keeps ~5× more data.
 - `abtem.Potential(slice_thickness=...)` accepts a tuple → used for per-atomic-plane slicing.
 - `LobatoParametrization().scattering_factor(symbol)` returns f(k²) with k² in 1/Å².

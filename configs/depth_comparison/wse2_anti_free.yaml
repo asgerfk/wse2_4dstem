@@ -1,0 +1,11 @@
+# → wse2_4dstem.analysis.depth_comparison.DepthComparisonConfig (scripts/05c_depth_comparison.py)
+# WSe2 ANTIPARALLEL (H-type) 6+6, all free-standing (1°, 2°, 3°): the antiparallel partner of
+# wse2_free.yaml. 1° is the 2026-11-15 run; 2° and 3° are from 2026-12-06 (same builder, cell and
+# atom count as the parallel runs). The force field's antiparallel stacking energies are only
+# 45–70 % of RPA, so these reconstructions may be underestimated.
+extends: depth_comparison/wse2_check.yaml
+
+cases:
+  - {label: "WSe2 anti 6+6 1°", group: WSe2, groundtruth: groundtruth/anti_6p6_1deg_20261116-082739, elastic: ../wse2_4dstem/data/elastic/wse2_20261129-124117}
+  - {label: "WSe2 anti 6+6 2°", group: WSe2, groundtruth: groundtruth/anti_6p6_2deg_20261206-222938, elastic: ../wse2_4dstem/data/elastic/wse2_20261129-124117}
+  - {label: "WSe2 anti 6+6 3°", group: WSe2, groundtruth: groundtruth/anti_6p6_3deg_20261206-222852, elastic: ../wse2_4dstem/data/elastic/wse2_20261129-124117}

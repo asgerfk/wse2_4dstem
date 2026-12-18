@@ -1,0 +1,12 @@
+# → wse2_4dstem.analysis.depth_comparison.DepthComparisonConfig (scripts/05c_depth_comparison.py)
+# Task 5e for WSe2 parallel 6+6, all free-standing (1°, 2°, 3°), for section 9 of the overview notebook.
+# vertical.yaml has 2° and 3° on the SiNx wall; these are the free-standing runs from 2026-12-06 (same input
+# structures). Both blocks are free here, so there is no substrate_block. The notebook uses two runs:
+#   python scripts/05c_depth_comparison.py depth_comparison/vertical_wse2_free.yaml
+#   python scripts/05c_depth_comparison.py depth_comparison/vertical_wse2_free.yaml --set vertical_reference=0 --name vertical_wse2_free_ref0
+extends: depth_comparison/vertical.yaml
+
+cases:
+  - {label: "WSe2 6+6 1°", group: WSe2, groundtruth: groundtruth/par_6p6_1deg_20261116-082522, elastic: ../wse2_4dstem/data/elastic/wse2_full_rep1_20261129-183231, bending: ../wse2_4dstem/data/bending/wse2_20261129-193855}
+  - {label: "WSe2 6+6 2°", group: WSe2, groundtruth: groundtruth/par_6p6_2deg_20261206-163750, elastic: ../wse2_4dstem/data/elastic/wse2_full_rep1_20261129-183231, bending: ../wse2_4dstem/data/bending/wse2_20261129-193855}
+  - {label: "WSe2 6+6 3°", group: WSe2, groundtruth: groundtruth/par_6p6_3deg_20261206-163801, elastic: ../wse2_4dstem/data/elastic/wse2_full_rep1_20261129-183231, bending: ../wse2_4dstem/data/bending/wse2_20261129-193855}

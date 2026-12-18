@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from wse2_4dstem.analysis.depth_comparison import DepthComparisonConfig
+from wse2_4dstem.analysis.pacbed import PacbedLibraryConfig, StackingMapConfig
 from wse2_4dstem.cli import apply_overrides
 from wse2_4dstem.config import CONFIG_DIR, deep_merge, from_dict, load_yaml
 from wse2_4dstem.groundtruth.fields import GroundTruthConfig
@@ -35,6 +36,8 @@ GROUP_CLASSES = {
     "elastic": ElasticConfig,
     "bending": BendingConfig,
     "depth_comparison": DepthComparisonConfig,
+    "pacbed_library": PacbedLibraryConfig,
+    "stacking_map": StackingMapConfig,
 }
 
 

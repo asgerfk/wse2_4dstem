@@ -1,0 +1,10 @@
+# → wse2_4dstem.analysis.depth_comparison.DepthComparisonConfig (scripts/05c_depth_comparison.py)
+# WSe2 parallel 6+6, all free-standing (1°, 2°, 3°), for the overview notebook's Figs. 4a/4b.
+# The same 5b run as wse2_check.yaml (which mixes 1° free-standing with 2°/3° on the SiNx wall).
+# 2° and 3° free-standing are from 2026-12-06 (same input structures as the wall runs).
+extends: depth_comparison/wse2_check.yaml
+
+cases:
+  - {label: "WSe2 6+6 1°", group: WSe2, groundtruth: groundtruth/par_6p6_1deg_20261116-082522, elastic: ../wse2_4dstem/data/elastic/wse2_20261129-124117}
+  - {label: "WSe2 6+6 2°", group: WSe2, groundtruth: groundtruth/par_6p6_2deg_20261206-163750, elastic: ../wse2_4dstem/data/elastic/wse2_20261129-124117}
+  - {label: "WSe2 6+6 3°", group: WSe2, groundtruth: groundtruth/par_6p6_3deg_20261206-163801, elastic: ../wse2_4dstem/data/elastic/wse2_20261129-124117}

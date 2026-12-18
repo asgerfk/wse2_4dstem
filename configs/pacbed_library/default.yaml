@@ -1,0 +1,29 @@
+# → wse2_4dstem.analysis.pacbed.PacbedLibraryConfig (scripts/06a_pacbed_library.py)
+# Position-averaged templates for stacking maps at overlapping disks, for
+# every registry and specimen tilt. Set the 4a run whose stack, frame and settings it copies:
+#   --set run=<4a run directory>
+# Build it where the relaxed structure recorded by the 4a run exists (the cluster): the plane
+# heights come from that structure. Otherwise it stops with an error. The membrane below must be
+# the scan's kind, with another seed. --set shifts=1 builds one registry, to measure the time.
+run: ""
+shifts: 12                 # 12 x 12 registries over the lattice cell
+repeats: [8, 5]            # a x sqrt(3)a cells: 26 x 28 A, angles every ~0.9 mrad
+tilt_max_mrad: 6.0         # tilt box +-max in x and y; S3 is tilted by 5 mrad
+tilt_points: 5             # Chebyshev nodes per tilt axis (the same plane waves serve all of them)
+n_frozen_phonons: 4
+phonon_seed: 1             # must differ from the scan's potential.seed (0)
+bins:
+  size_mrad: 2.0
+  max_angle_mrad: 56.0     # below the scan's detector.max_angle_mrad (60)
+bare_membrane:             # bare SiNx for the blur: never the scan's own slab
+  membrane:
+    thickness_A: 200.0
+    density_g_cm3: 3.0
+    composition: {Si: 3.0, N: 4.0}
+    gap_A: 3.0
+    min_distance_A: 1.6
+    side: exit
+    dw_sigmas_A: {Si: 0.08, N: 0.08}
+    seed: 1                # the scans use 0
+  cell_A: [60.0, 60.0]
+  positions: [6, 6]
